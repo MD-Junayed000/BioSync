@@ -56,6 +56,7 @@ docker compose \
 ```
 #### In Windows PowerShell
 ```bash
+./nginx/dev-cert.sh                    # local self-signed cert (or mount real Let's Encrypt certs)
 docker compose `
   -f docker-compose.yml `
   -f docker-compose.prod.yml `
