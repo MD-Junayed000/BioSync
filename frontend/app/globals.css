@@ -3,6 +3,7 @@
   --ink-soft: #3a3a3a;
   --accent: #0f766e;
   --accent-2: #f97316;
+  --danger: #b91c1c;
   --panel: #ffffff;
   --panel-alt: #f6f4ef;
 }
@@ -34,12 +35,20 @@ h3 {
   margin: 0 0 12px 0;
 }
 
+label {
+  display: block;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
 header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 24px;
+  flex-wrap: wrap;
 }
 
 .card {
@@ -71,6 +80,8 @@ header {
   border-radius: 10px;
   border: 1px solid #ddd;
   font-size: 14px;
+  margin-top: 4px;
+  background: white;
 }
 
 .button {
@@ -84,6 +95,12 @@ header {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  font-size: 14px;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .button.secondary {
@@ -114,4 +131,54 @@ header {
 
 .chat-bubble.user {
   background: #fff3e8;
+}
+
+/* Auth pages */
+.auth-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--panel);
+  border-radius: 18px;
+  padding: 28px;
+  box-shadow: 0 18px 40px rgba(16, 24, 40, 0.1);
+}
+
+.auth-header {
+  margin-bottom: 18px;
+}
+
+.auth-card form .button {
+  width: 100%;
+  margin-top: 16px;
+}
+
+.muted {
+  margin-top: 16px;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.link {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.error {
+  color: var(--danger);
+  font-size: 13px;
+  margin-top: 8px;
+}
+
+.issues {
+  margin: 8px 0 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--danger);
 }

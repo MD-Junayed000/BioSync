@@ -18,10 +18,12 @@ CREATE TABLE IF NOT EXISTS users (
   org_id uuid REFERENCES orgs(id) ON DELETE CASCADE,
   email text UNIQUE NOT NULL,
   password_hash text NOT NULL,
-  role text NOT NULL,
+  role text NOT NULL CHECK (role IN ('admin', 'doctor', 'caregiver', 'patient')),
   patient_id uuid REFERENCES patients(id),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE INDEX IF NOT EXISTS users_email_lower_idx ON users (lower(email));
 
 CREATE TABLE IF NOT EXISTS patient_access (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -122,7 +124,10 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE INDEX IF NOT EXISTS audit_logs_created_idx ON audit_logs(created_at DESC);
+
 -- Row-level security (RLS) for patient-scoped data.
+-- Bypass roles: 'service' (workers/seed scripts) and 'admin' (system owner).
 ALTER TABLE patients ENABLE ROW LEVEL SECURITY;
 ALTER TABLE devices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE vitals_raw ENABLE ROW LEVEL SECURITY;
@@ -134,172 +139,45 @@ ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_embeddings ENABLE ROW LEVEL SECURITY;
 
 DO $$
+DECLARE
+  t text;
+  scope_predicate text;
 BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'patients_scope'
-  ) THEN
-    CREATE POLICY patients_scope ON patients
-      USING (
-        id::text = current_setting('app.patient_id', true)
-        OR EXISTS (
-          SELECT 1
-          FROM patient_access pa
-          WHERE pa.patient_id = patients.id
-            AND pa.user_id::text = current_setting('app.user_id', true)
-        )
-        OR current_setting('app.role', true) = 'service'
-      );
-  END IF;
-END $$;
+  FOREACH t IN ARRAY ARRAY[
+    'patients', 'devices', 'vitals_raw', 'vitals_derived',
+    'alerts', 'ai_insights', 'chat_sessions', 'chat_messages',
+    'chat_embeddings'
+  ] LOOP
+    -- Drop any pre-existing policy so this script is idempotent and the
+    -- admin/service bypass takes effect on re-runs.
+    EXECUTE format('DROP POLICY IF EXISTS %I_scope ON %I', t, t);
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'devices_scope'
-  ) THEN
-    CREATE POLICY devices_scope ON devices
-      USING (
-        patient_id::text = current_setting('app.patient_id', true)
-        OR EXISTS (
-          SELECT 1
-          FROM patient_access pa
-          WHERE pa.patient_id = devices.patient_id
-            AND pa.user_id::text = current_setting('app.user_id', true)
-        )
-        OR current_setting('app.role', true) = 'service'
+    IF t = 'patients' THEN
+      scope_predicate := format(
+        'id::text = current_setting(''app.patient_id'', true)
+         OR EXISTS (
+           SELECT 1 FROM patient_access pa
+           WHERE pa.patient_id = patients.id
+             AND pa.user_id::text = current_setting(''app.user_id'', true)
+         )
+         OR current_setting(''app.role'', true) IN (''service'', ''admin'')'
       );
-  END IF;
-END $$;
+    ELSE
+      scope_predicate := format(
+        'patient_id::text = current_setting(''app.patient_id'', true)
+         OR EXISTS (
+           SELECT 1 FROM patient_access pa
+           WHERE pa.patient_id = %I.patient_id
+             AND pa.user_id::text = current_setting(''app.user_id'', true)
+         )
+         OR current_setting(''app.role'', true) IN (''service'', ''admin'')',
+        t
+      );
+    END IF;
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'vitals_raw_scope'
-  ) THEN
-    CREATE POLICY vitals_raw_scope ON vitals_raw
-      USING (
-        patient_id::text = current_setting('app.patient_id', true)
-        OR EXISTS (
-          SELECT 1
-          FROM patient_access pa
-          WHERE pa.patient_id = vitals_raw.patient_id
-            AND pa.user_id::text = current_setting('app.user_id', true)
-        )
-        OR current_setting('app.role', true) = 'service'
-      );
-  END IF;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'vitals_derived_scope'
-  ) THEN
-    CREATE POLICY vitals_derived_scope ON vitals_derived
-      USING (
-        patient_id::text = current_setting('app.patient_id', true)
-        OR EXISTS (
-          SELECT 1
-          FROM patient_access pa
-          WHERE pa.patient_id = vitals_derived.patient_id
-            AND pa.user_id::text = current_setting('app.user_id', true)
-        )
-        OR current_setting('app.role', true) = 'service'
-      );
-  END IF;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'alerts_scope'
-  ) THEN
-    CREATE POLICY alerts_scope ON alerts
-      USING (
-        patient_id::text = current_setting('app.patient_id', true)
-        OR EXISTS (
-          SELECT 1
-          FROM patient_access pa
-          WHERE pa.patient_id = alerts.patient_id
-            AND pa.user_id::text = current_setting('app.user_id', true)
-        )
-        OR current_setting('app.role', true) = 'service'
-      );
-  END IF;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'ai_insights_scope'
-  ) THEN
-    CREATE POLICY ai_insights_scope ON ai_insights
-      USING (
-        patient_id::text = current_setting('app.patient_id', true)
-        OR EXISTS (
-          SELECT 1
-          FROM patient_access pa
-          WHERE pa.patient_id = ai_insights.patient_id
-            AND pa.user_id::text = current_setting('app.user_id', true)
-        )
-        OR current_setting('app.role', true) = 'service'
-      );
-  END IF;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'chat_sessions_scope'
-  ) THEN
-    CREATE POLICY chat_sessions_scope ON chat_sessions
-      USING (
-        patient_id::text = current_setting('app.patient_id', true)
-        OR EXISTS (
-          SELECT 1
-          FROM patient_access pa
-          WHERE pa.patient_id = chat_sessions.patient_id
-            AND pa.user_id::text = current_setting('app.user_id', true)
-        )
-        OR current_setting('app.role', true) = 'service'
-      );
-  END IF;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'chat_messages_scope'
-  ) THEN
-    CREATE POLICY chat_messages_scope ON chat_messages
-      USING (
-        patient_id::text = current_setting('app.patient_id', true)
-        OR EXISTS (
-          SELECT 1
-          FROM patient_access pa
-          WHERE pa.patient_id = chat_messages.patient_id
-            AND pa.user_id::text = current_setting('app.user_id', true)
-        )
-        OR current_setting('app.role', true) = 'service'
-      );
-  END IF;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'chat_embeddings_scope'
-  ) THEN
-    CREATE POLICY chat_embeddings_scope ON chat_embeddings
-      USING (
-        patient_id::text = current_setting('app.patient_id', true)
-        OR EXISTS (
-          SELECT 1
-          FROM patient_access pa
-          WHERE pa.patient_id = chat_embeddings.patient_id
-            AND pa.user_id::text = current_setting('app.user_id', true)
-        )
-        OR current_setting('app.role', true) = 'service'
-      );
-  END IF;
+    EXECUTE format(
+      'CREATE POLICY %I_scope ON %I USING (%s)',
+      t, t, scope_predicate
+    );
+  END LOOP;
 END $$;

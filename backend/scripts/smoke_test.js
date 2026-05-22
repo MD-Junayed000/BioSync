@@ -50,15 +50,13 @@ const login = async (email, password) => {
   if (!res.ok) {
     throw new Error(`Login failed for ${email}: ${res.status}`);
   }
-  const data = await res.json();
-  return data.token;
+  return (await res.json()).token;
 };
 
-const authedGet = async (path, token) => {
-  return fetch(`${apiBase}${path}`, {
+const authedGet = (path, token) =>
+  fetch(`${apiBase}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-};
 
 const sendIngest = async (deviceKey) => {
   const payload = {
@@ -72,7 +70,6 @@ const sendIngest = async (deviceKey) => {
       steps: 12,
     },
   };
-
   const res = await fetch(`${apiBase}/ingest`, {
     method: "POST",
     headers: {
@@ -81,15 +78,12 @@ const sendIngest = async (deviceKey) => {
     },
     body: JSON.stringify(payload),
   });
-
-  if (!res.ok) {
-    throw new Error(`Ingest failed: ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`Ingest failed: ${res.status}`);
 };
 
-const waitForVitals = (patientId, deviceKey) =>
+const waitForVitals = (patientId, deviceKey, token) =>
   new Promise((resolve, reject) => {
-    const ws = new WebSocket(wsBase);
+    const ws = new WebSocket(`${wsBase}/?token=${encodeURIComponent(token)}`);
     const timeout = setTimeout(() => {
       ws.close();
       reject(new Error("WebSocket timed out"));
@@ -105,7 +99,6 @@ const waitForVitals = (patientId, deviceKey) =>
         reject(err);
       }
     };
-
     ws.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data);
@@ -118,7 +111,6 @@ const waitForVitals = (patientId, deviceKey) =>
         // ignore
       }
     };
-
     ws.onerror = (err) => {
       clearTimeout(timeout);
       ws.close();
@@ -129,28 +121,43 @@ const waitForVitals = (patientId, deviceKey) =>
 const run = async () => {
   const { patientId, deviceKey } = await getDemoIds();
   if (!patientId || !deviceKey) {
-    throw new Error("Missing demo patient or device key");
+    throw new Error("Missing demo patient or device key (run npm run seed first)");
   }
 
-  const patientToken = await login("patient1@demo.local", "patient123");
+  const patientToken = await login(
+    "patient1@demo.local",
+    "PatientDemo!2026",
+  );
   const summary = await authedGet(
     `/patients/${patientId}/summary`,
     patientToken,
   );
-  if (!summary.ok) {
-    throw new Error("Patient summary failed");
-  }
+  if (!summary.ok) throw new Error("Patient summary failed");
 
-  const adminToken = await login("admin@demo.local", "admin123");
+  // Admin is the system owner: should now succeed.
+  const adminToken = await login("admin@demo.local", "AdminDemo!2026");
   const adminSummary = await authedGet(
     `/patients/${patientId}/summary`,
     adminToken,
   );
-  if (adminSummary.status !== 403) {
-    throw new Error("Admin should not access patient data");
+  if (!adminSummary.ok) {
+    throw new Error(
+      `Admin (owner) should access patient data, got ${adminSummary.status}`,
+    );
   }
 
-  await waitForVitals(patientId, deviceKey);
+  // Caregiver should be allowed via patient_access.
+  const caregiverToken = await login(
+    "caregiver@demo.local",
+    "CareDemo!2026",
+  );
+  const careSummary = await authedGet(
+    `/patients/${patientId}/summary`,
+    caregiverToken,
+  );
+  if (!careSummary.ok) throw new Error("Caregiver summary failed");
+
+  await waitForVitals(patientId, deviceKey, patientToken);
 
   console.log("Smoke test passed.");
 };

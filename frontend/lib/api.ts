@@ -1,20 +1,67 @@
-export const apiGet = async (baseUrl: string, path: string, token?: string) => {
-  const res = await fetch(`${baseUrl}${path}`, {
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:4000";
+export const WS_BASE =
+  process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:4000";
+
+export type Role = "admin" | "doctor" | "caregiver" | "patient";
+
+export type SessionUser = {
+  id: string;
+  email: string;
+  role: Role;
+  orgId: string | null;
+  patientId: string | null;
+};
+
+const TOKEN_KEY = "shm.token";
+const USER_KEY = "shm.user";
+
+export const session = {
+  getToken(): string | null {
+    if (typeof window === "undefined") return null;
+    return window.localStorage.getItem(TOKEN_KEY);
+  },
+  getUser(): SessionUser | null {
+    if (typeof window === "undefined") return null;
+    const raw = window.localStorage.getItem(USER_KEY);
+    return raw ? (JSON.parse(raw) as SessionUser) : null;
+  },
+  set(token: string, user: SessionUser) {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(TOKEN_KEY, token);
+    window.localStorage.setItem(USER_KEY, JSON.stringify(user));
+  },
+  clear() {
+    if (typeof window === "undefined") return;
+    window.localStorage.removeItem(TOKEN_KEY);
+    window.localStorage.removeItem(USER_KEY);
+  },
+};
+
+const handle = async (res: Response) => {
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : {};
+  if (!res.ok) {
+    const msg =
+      (data && (data.error || data.message)) || `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+  return data;
+};
+
+export const apiGet = async (path: string, token?: string) => {
+  const res = await fetch(`${API_BASE}${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   });
-  if (!res.ok) {
-    throw new Error(await res.text());
-  }
-  return res.json();
+  return handle(res);
 };
 
 export const apiPost = async (
-  baseUrl: string,
   path: string,
   body: unknown,
   token?: string,
 ) => {
-  const res = await fetch(`${baseUrl}${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -22,32 +69,50 @@ export const apiPost = async (
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) {
-    throw new Error(await res.text());
+  return handle(res);
+};
+
+export const login = (email: string, password: string) =>
+  apiPost("/auth/login", { email, password }) as Promise<{
+    token: string;
+    user: SessionUser;
+  }>;
+
+export const registerPatient = (payload: {
+  email: string;
+  password: string;
+  displayName?: string;
+}) =>
+  apiPost("/auth/register", payload) as Promise<{
+    token: string;
+    user: SessionUser;
+  }>;
+
+export const getMe = (token: string) =>
+  apiGet("/auth/me", token) as Promise<{ user: SessionUser }>;
+
+export const logout = async () => {
+  const token = session.getToken();
+  if (token) {
+    try {
+      await apiPost("/auth/logout", {}, token);
+    } catch (_err) {
+      // best-effort: server-side audit only
+    }
   }
-  return res.json();
+  session.clear();
 };
 
-export const login = async (
-  baseUrl: string,
-  email: string,
-  password: string,
-) => {
-  return apiPost(baseUrl, "/auth/login", { email, password });
-};
-
-export const registerUser = async (
-  baseUrl: string,
-  payload: { email: string; password: string; displayName?: string },
-) => {
-  return apiPost(baseUrl, "/auth/register", {
-    email: payload.email,
-    password: payload.password,
-    role: "patient",
-    displayName: payload.displayName,
-  });
-};
-
-export const getMe = async (baseUrl: string, token: string) => {
-  return apiGet(baseUrl, "/auth/me", token);
+export const homeForRole = (role: Role): string => {
+  switch (role) {
+    case "admin":
+      return "/admin";
+    case "doctor":
+      return "/clinician";
+    case "caregiver":
+      return "/caregiver";
+    case "patient":
+    default:
+      return "/patient";
+  }
 };
