@@ -32,12 +32,31 @@ const run = async () => {
     await client.query(schema);
     await client.query("SELECT set_config('app.role', 'service', true)");
 
-    // Idempotent: only seed if no users exist yet.
+    // Idempotent: only seed if no users exist yet (unless --force is passed).
+    const force = process.argv.includes("--force");
     const existing = await client.query("SELECT COUNT(*)::int AS c FROM users");
-    if (existing.rows[0].c > 0) {
+    if (existing.rows[0].c > 0 && !force) {
       console.log("Users already seeded; skipping demo seed.");
+      console.log("Run with --force to drop and re-seed: npm run seed -- --force");
       await client.query("ROLLBACK");
       return;
+    }
+
+    if (force && existing.rows[0].c > 0) {
+      console.log("--force: dropping existing data and re-seeding...");
+      await client.query("DELETE FROM chat_embeddings");
+      await client.query("DELETE FROM chat_messages");
+      await client.query("DELETE FROM chat_sessions");
+      await client.query("DELETE FROM ai_insights");
+      await client.query("DELETE FROM alerts");
+      await client.query("DELETE FROM vitals_derived");
+      await client.query("DELETE FROM vitals_raw");
+      await client.query("DELETE FROM devices");
+      await client.query("DELETE FROM patient_access");
+      await client.query("DELETE FROM users");
+      await client.query("DELETE FROM patients");
+      await client.query("DELETE FROM orgs");
+      await client.query("DELETE FROM audit_logs");
     }
 
     const org = await client.query(

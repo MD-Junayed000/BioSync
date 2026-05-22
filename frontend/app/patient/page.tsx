@@ -13,20 +13,8 @@ type Vital = {
   motion?: number;
   steps?: number;
 };
-
-type AlertItem = {
-  ts: string;
-  severity: string;
-  message: string;
-  source: string;
-};
-
-type InsightItem = {
-  ts: string;
-  summary: string;
-  model: string;
-};
-
+type AlertItem = { ts: string; severity: string; message: string; source: string };
+type InsightItem = { ts: string; summary: string; model: string };
 type ChatItem = { role: string; content: string };
 
 export default function PatientPage() {
@@ -56,7 +44,9 @@ function PatientDashboard({
   const [chat, setChat] = useState<ChatItem[]>([]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!patientId) return;
@@ -64,10 +54,7 @@ function PatientDashboard({
 
     (async () => {
       try {
-        const summary = await apiGet(
-          `/patients/${patientId}/summary`,
-          token,
-        );
+        const summary = await apiGet(`/patients/${patientId}/summary`, token);
         if (cancelled) return;
         setVitals(summary.vitals || null);
         setAlerts(summary.alerts || []);
@@ -78,9 +65,7 @@ function PatientDashboard({
       }
     })();
 
-    const ws = new WebSocket(
-      `${WS_BASE}/?token=${encodeURIComponent(token)}`,
-    );
+    const ws = new WebSocket(`${WS_BASE}/?token=${encodeURIComponent(token)}`);
     wsRef.current = ws;
     ws.onopen = () => {
       setStatus("connected");
@@ -92,17 +77,16 @@ function PatientDashboard({
         if (payload.type === "vitals") setVitals(payload.data);
         if (payload.type === "alert")
           setAlerts((prev) => [payload.data, ...prev].slice(0, 10));
-      } catch (_err) {
-        /* ignore */
-      }
+      } catch (_err) { /* ignore */ }
     };
     ws.onclose = () => setStatus("disconnected");
 
-    return () => {
-      cancelled = true;
-      ws.close();
-    };
+    return () => { cancelled = true; ws.close(); };
   }, [patientId, token]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chat, chatOpen]);
 
   const sendChat = async () => {
     if (!message.trim()) return;
@@ -110,16 +94,9 @@ function PatientDashboard({
     setMessage("");
     setChat((prev) => [...prev, { role: "user", content: text }]);
     try {
-      const result = await apiPost(
-        `/patients/${patientId}/chat`,
-        { message: text },
-        token,
-      );
+      const result = await apiPost(`/patients/${patientId}/chat`, { message: text }, token);
       if (result.reply) {
-        setChat((prev) => [
-          ...prev,
-          { role: "assistant", content: result.reply },
-        ]);
+        setChat((prev) => [...prev, { role: "assistant", content: result.reply }]);
       }
     } catch (err) {
       setError((err as Error).message);
@@ -130,25 +107,46 @@ function PatientDashboard({
     <main>
       <Topbar
         title="My Health Dashboard"
-        subtitle={`status: ${status}`}
+        subtitle={`live: ${status}`}
         user={user}
         onSignOut={signOut}
       />
       {error && <p className="error">{error}</p>}
 
+      {/* Health Status Section */}
       <div className="grid" style={{ marginBottom: 18 }}>
-        <div className="card">
-          <h3>Latest Vitals</h3>
+        <div className="card vitals-card">
+          <h3>Current Health Status</h3>
           {vitals ? (
-            <div className="list">
-              <div>HR: {vitals.heart_rate ?? "-"} bpm</div>
-              <div>SpO2: {vitals.spo2 ?? "-"}%</div>
-              <div>Temp: {vitals.temperature_c ?? "-"} C</div>
-              <div>Motion: {vitals.motion ?? "-"}</div>
-              <div>Steps: {vitals.steps ?? "-"}</div>
+            <div className="vitals-grid">
+              <div className="vital-item">
+                <span className="vital-icon">&#10084;</span>
+                <span className="vital-value">{vitals.heart_rate ?? "-"}</span>
+                <span className="vital-label">Heart Rate (bpm)</span>
+              </div>
+              <div className="vital-item">
+                <span className="vital-icon">&#128168;</span>
+                <span className="vital-value">{vitals.spo2 ?? "-"}</span>
+                <span className="vital-label">SpO2 (%)</span>
+              </div>
+              <div className="vital-item">
+                <span className="vital-icon">&#127777;</span>
+                <span className="vital-value">{vitals.temperature_c ? Number(vitals.temperature_c).toFixed(1) : "-"}</span>
+                <span className="vital-label">Temp (°C)</span>
+              </div>
+              <div className="vital-item">
+                <span className="vital-icon">&#128694;</span>
+                <span className="vital-value">{vitals.steps ?? "-"}</span>
+                <span className="vital-label">Steps</span>
+              </div>
             </div>
           ) : (
-            <p>No data yet.</p>
+            <p>Waiting for data from your device...</p>
+          )}
+          {vitals?.ts && (
+            <p style={{ fontSize: 11, color: "#888", marginTop: 8 }}>
+              Last updated: {new Date(vitals.ts).toLocaleString()}
+            </p>
           )}
         </div>
 
@@ -157,11 +155,13 @@ function PatientDashboard({
           <div className="list">
             {alerts.map((alert, index) => (
               <div key={`${alert.ts}-${index}`}>
-                <strong>{alert.severity.toUpperCase()}</strong> -{" "}
-                {alert.message}
+                <strong style={{ color: alert.severity === "high" ? "var(--danger)" : "var(--accent-2)" }}>
+                  {alert.severity.toUpperCase()}
+                </strong>{" "}
+                - {alert.message}
               </div>
             ))}
-            {alerts.length === 0 && <p>No alerts.</p>}
+            {alerts.length === 0 && <p>No alerts. All looks good!</p>}
           </div>
         </div>
 
@@ -176,35 +176,42 @@ function PatientDashboard({
         </div>
       </div>
 
-      <div className="grid">
-        <div className="card" style={{ gridColumn: "span 2" }}>
-          <h3>Health Assistant</h3>
-          <div className="chat-window">
+      {/* Floating Chatbot Icon */}
+      <button
+        className="chatbot-fab"
+        onClick={() => setChatOpen(!chatOpen)}
+        title="Health Assistant"
+      >
+        {chatOpen ? "\u2715" : "\uD83D\uDCAC"}
+      </button>
+
+      {/* Chatbot Panel */}
+      {chatOpen && (
+        <div className="chatbot-panel">
+          <div className="chatbot-header">
+            <h4>Health Assistant</h4>
+            <button className="chatbot-close" onClick={() => setChatOpen(false)}>&times;</button>
+          </div>
+          <div className="chatbot-messages">
             {chat.map((item, index) => (
-              <div
-                key={`${item.role}-${index}`}
-                className={`chat-bubble ${item.role}`}
-              >
-                <strong>{item.role}:</strong> {item.content}
+              <div key={`${item.role}-${index}`} className={`chat-bubble ${item.role}`}>
+                <strong>{item.role === "user" ? "You" : "AI"}:</strong> {item.content}
               </div>
             ))}
+            <div ref={chatEndRef} />
           </div>
-          <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+          <div className="chatbot-input">
             <input
               className="input"
-              placeholder="Ask about your health"
+              placeholder="Ask about your health..."
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") sendChat();
-              }}
+              onKeyDown={(e) => { if (e.key === "Enter") sendChat(); }}
             />
-            <button className="button" onClick={sendChat}>
-              Send
-            </button>
+            <button className="button" onClick={sendChat}>Send</button>
           </div>
         </div>
-      </div>
+      )}
     </main>
   );
 }

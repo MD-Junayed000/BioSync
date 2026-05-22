@@ -5,19 +5,19 @@ End-to-end reference stack for a wearable health-monitoring product:
 ```
 Ring  ─┐
        │  BLE / serial
-Wrist ─┴──► Backend (Express + Postgres) ──► Worker (FastAPI + OpenAI)
+Wrist ─┴──► Backend (Express + Postgres) ──► Worker (FastAPI + HuggingFace/OpenAI)
                        │                          │
                        ├── REST + WebSocket ──────┤
                        ▼                          ▼
-                  Next.js Dashboard          AI insights / chat
+                  Next.js Dashboard          AI insights / RAG chat
 ```
 
-| Service   | Tech                                | Default port |
-| --------- | ----------------------------------- | ------------ |
-| `db`      | PostgreSQL 16 + `pgvector`          | 5432         |
-| `backend` | Node.js 20 + Express + `ws`         | 4000         |
-| `worker`  | Python 3.10 + FastAPI + `openai`    | 5001         |
-| `frontend`| Next.js 14 (App Router)             | 3000         |
+| Service   | Tech                                          | Default port |
+| --------- | --------------------------------------------- | ------------ |
+| `db`      | PostgreSQL 16 + `pgvector`                    | 5432         |
+| `backend` | Node.js 20 + Express + `ws`                   | 4000         |
+| `worker`  | Python 3.10 + FastAPI + HuggingFace/OpenAI    | 5001         |
+| `frontend`| Next.js 14 (App Router)                       | 3000         |
 
 ---
 
@@ -36,7 +36,7 @@ cp worker/.env.example   worker/.env
 cp frontend/.env.example frontend/.env
 
 docker compose up --build              # start db + backend + worker + frontend
-docker compose exec backend npm run seed   # idempotent demo data
+docker compose exec backend npm run seed   # first run: creates demo data
 docker compose exec backend npm run smoke  # end-to-end smoke test
 ```
 
@@ -53,6 +53,17 @@ Open the dashboard at <http://localhost:3000> and sign in.
 
 > **Rotate every credential before any non-local deployment.**
 
+### If login shows "Invalid credentials"
+
+This happens when the DB was seeded with old passwords from a previous version.
+Fix it by force-reseeding:
+
+```bash
+docker compose exec backend npm run seed -- --force
+```
+
+This drops all demo data and re-creates it with the correct passwords above.
+
 ---
 
 ## 3. Project layout
@@ -64,9 +75,9 @@ backend/    Express API + WebSocket, PostgreSQL access, RLS context
     auth.js        # JWT, RBAC, password policy, audit log
     db.js          # pg Pool + per-request RLS context
     ws.js          # JWT-authenticated WebSocket hub
-  sql/schema.sql   # tables, indexes, RLS policies
+  sql/schema.sql   # tables, indexes, RLS policies, RAG tables
   scripts/         # seed, smoke_test, demo_ingest
-worker/     FastAPI service for analyze + chat (OpenAI optional)
+worker/     FastAPI AI service (vitals analysis, chat, RAG with PDF)
 frontend/   Next.js role-aware dashboard (login, register, role pages)
 docker-compose.yml
 ```
@@ -100,15 +111,43 @@ docker compose exec db psql -U app -d health -c \
 The schema lives in [`backend/sql/schema.sql`](backend/sql/schema.sql) and
 includes Row-Level Security (RLS) policies on every patient-scoped table.
 
-### 4.2 Which protocol — HTTP or TCP?
+**How is the database updated?** The backend calls `withUser(req.user, fn)`
+or `withService(fn)` which opens a transaction, sets RLS session variables
+(`app.role`, `app.user_id`, `app.patient_id`), runs queries, and commits.
+Device ingestion writes `vitals_raw` + `vitals_derived`; the worker writes
+`alerts`, `ai_insights`, and `chat_messages`.
 
-The system uses **HTTP/1.1** (REST JSON) for the API, **WebSocket** (`ws://`
-or `wss://`) for live vitals/alerts, and the **PostgreSQL wire protocol**
-(over TCP) inside the private network. There is no raw-TCP application
-protocol.
+**Database visualization** is available in the Admin dashboard → "Database"
+tab, or via `GET /admin/db-status` (requires admin token).
 
-For production, terminate **HTTPS / WSS** at a reverse proxy (nginx, ALB,
-Cloudflare). HSTS is enabled when `NODE_ENV=production`.
+### 4.2 Which protocol — HTTPS or TCP? What is WSS?
+
+| Protocol | Where used | Notes |
+|----------|-----------|-------|
+| **HTTP/HTTPS** | REST API (frontend ↔ backend) | JSON over HTTP/1.1. Use HTTPS in production. |
+| **WebSocket (WS/WSS)** | Live vitals + alerts push | Persistent bidirectional connection. |
+| **PostgreSQL wire** | Backend/worker ↔ DB (internal) | TCP, never exposed publicly. |
+
+**What is WSS?**
+
+WSS = **WebSocket Secure**. It is the encrypted version of WebSocket, just
+like HTTPS is the encrypted version of HTTP.
+
+- `ws://localhost:4000` — unencrypted WebSocket (development only)
+- `wss://yourdomain.com` — encrypted WebSocket (production)
+
+**How WebSocket works in this project:**
+
+1. The frontend opens a WebSocket connection: `new WebSocket("ws://localhost:4000/?token=JWT_HERE")`
+2. The backend verifies the JWT. If invalid → connection closed with `4401`.
+3. The client sends `{"type": "subscribe", "patientId": "xxx"}`.
+4. The backend checks RBAC (is this user allowed to see this patient?).
+5. When new vitals arrive (via `/ingest`), the backend broadcasts to all
+   subscribers of that patient in real-time.
+
+**For production**, put a TLS-terminating reverse proxy (nginx, Cloudflare,
+AWS ALB) in front that handles `https://` and upgrades `wss://` connections.
+The backend behind the proxy still speaks plain `http://` and `ws://`.
 
 ### 4.3 How do I see whether the backend is working?
 
@@ -141,21 +180,46 @@ The dashboard auto-routes by role:
 
 `admin` **is** the system owner. There is one privileged role, with full
 access to every patient record (RLS bypass), user management, audit log,
-and access-grant management. The previous "admin role cannot see patient
-data" split has been removed.
+access-grant management, AI configuration, and database visualization.
 
 ### 4.6 What about a "get-token" endpoint?
 
-There is no `/get-token` endpoint. The previous code stored the JWT under
-`localStorage["demo-token"]`; that has been removed in favor of a proper
-`session` helper that stores the token under `localStorage["shm.token"]`,
-the user record under `localStorage["shm.user"]`, and clears both on
-sign-out. Tokens are obtained only via `POST /auth/login` or
-`POST /auth/register`.
+There is no `/get-token` endpoint. Tokens are obtained only via
+`POST /auth/login` or `POST /auth/register`. The frontend stores the JWT
+under `localStorage["shm.token"]` and clears it on sign-out.
 
 ---
 
-## 5. Configuration
+## 5. What is the Worker? Why is it called "Worker"?
+
+The **worker** is a Python (FastAPI) microservice that handles all
+**AI/ML-intensive work**:
+
+- **Vitals Analysis** (`POST /analyze`): Checks heart rate, SpO2,
+  temperature against thresholds; generates alerts and AI insights.
+- **Simple Chat** (`POST /chat`): Patient health assistant using
+  conversation history + vector similarity search.
+- **RAG Chat** (`POST /rag/chat`): Isolated chat sessions with PDF
+  knowledge. Each "New Chat" is completely independent — no access to
+  previous chat histories or documents.
+- **PDF Ingestion** (`POST /rag/upload-pdf`): Splits PDFs into chunks,
+  embeds them, and stores in `rag_documents` scoped to one chat.
+- **AI Configuration** (`GET/POST /rag/config`): Admin-configurable
+  models and tokens.
+
+**Why "worker"?** It's named "worker" because it performs the
+computationally heavy work (ML inference, embedding generation) separately
+from the main API server, following the **worker pattern** common in
+distributed systems. This keeps the backend (Express) lightweight and
+responsive for HTTP/WebSocket traffic.
+
+**The worker is NOT a public-facing service.** Only the backend calls it
+internally via `AI_WORKER_URL` (defaults to `http://worker:5001` inside
+Docker). Users never hit it directly.
+
+---
+
+## 6. Configuration
 
 Every service reads its own `.env`. Key variables:
 
@@ -188,57 +252,82 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 
 ---
 
-## 6. Data security
+## 7. Data security
 
 See [SECURITY.md](SECURITY.md) for the full posture. In summary:
 
 - **Transport**: HTTPS + WSS in production, HSTS preload, CORS allow-list.
 - **AuthN**: JWT (HS256) with `iss` / `aud` claims, 8-hour TTL, hardened
   secret check at startup. WebSocket connections require a JWT.
-- **AuthZ**: 4 roles (`admin`, `doctor`, `caregiver`, `patient`) backed by:
-  - express-level `requireRole` middleware,
-  - express-level `requirePatientAccess` middleware (with admin bypass),
-  - **Postgres Row-Level Security** policies on every patient-scoped table,
-    enforced by `app.role`, `app.user_id`, `app.patient_id` session vars
-    set per request.
-- **Passwords**: `bcryptjs` cost 12; policy = 12+ chars and 3 of 4 classes;
-  duplicate-email check; constant-time-ish login (always runs bcrypt).
-- **Privilege escalation**: public `/auth/register` is hard-coded to
-  `role=patient`. Privileged users are created only by an admin via
-  `POST /admin/users`.
-- **Rate limiting**: `express-rate-limit` — 30 auth req / 15 min and
-  600 req / min globally.
-- **Headers**: `helmet` defaults + HSTS in production.
-- **Audit log**: all auth events (login / login_failed / register / logout)
-  and admin actions (`user_created`, `access_granted`) are written to
-  `audit_logs` with `ip` and `user-agent`.
-- **Secrets**: `.env*` files are gitignored; `.env.example` ships
-  documented placeholders only.
-- **Device ingestion**: pre-shared `x-device-key` header, looked up in
-  `devices.api_key`. Replace per-device in production and rotate.
+- **AuthZ**: 4 roles (`admin`, `doctor`, `caregiver`, `patient`) backed by
+  express-level RBAC + Postgres Row-Level Security policies.
+- **Passwords**: `bcryptjs` cost 12; policy = 12+ chars and 3 of 4 classes.
+- **Rate limiting**: 30 auth req / 15 min, 600 req / min globally.
+- **Audit log**: all auth events + admin actions with IP and user-agent.
+- **RAG isolation**: each chat session's documents and messages are strictly
+  isolated — a "New Chat" has zero access to previous histories.
 
 ---
 
-## 7. Running without Docker
+## 8. Running without Docker (local dev)
+
+### Common issues and fixes
+
+#### Issue: `EADDRINUSE: address already in use :::3000`
+
+Another process is already using port 3000. Fix:
+
+```powershell
+# Windows PowerShell: find and kill the process
+netstat -ano | findstr :3000
+taskkill /PID <PID> /F
+
+# Or use a different port:
+npx next dev -p 3001
+```
+
+#### Issue: `ERR_ADDRESS_INVALID` when opening `http://0.0.0.0:5001/`
+
+`0.0.0.0` means "listen on all network interfaces" — it's a **server-side
+bind address**, not a URL you open in a browser. Use `http://localhost:5001`
+instead. The worker's health check:
+
+```bash
+curl http://localhost:5001/health
+# => {"ok": true, "service": "worker"}
+```
+
+#### Issue: `DB_HOST` when running outside Docker
+
+Inside Docker, services reference each other by container name (`db`,
+`worker`, `backend`). When running locally (without Docker), change `.env`:
+
+```
+DB_HOST=localhost          # NOT 'db'
+AI_WORKER_URL=http://localhost:5001   # NOT 'http://worker:5001'
+```
 
 ### Backend
 
 ```bash
 cd backend
 npm install
-cp .env.example .env   # set DB_HOST=localhost
-npm run seed
-npm run dev            # http://localhost:4000
+cp .env.example .env       # edit: DB_HOST=localhost
+npm run seed               # or: npm run seed -- --force
+npm run dev                # http://localhost:4000
 ```
 
 ### Worker
 
 ```bash
 cd worker
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+# Linux/Mac: source .venv/bin/activate
+# Windows:   .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env   # set DB_HOST=localhost
+cp .env.example .env       # edit: DB_HOST=localhost
 uvicorn app:app --host 0.0.0.0 --port 5001
+# Access at: http://localhost:5001  (NOT 0.0.0.0)
 ```
 
 ### Frontend
@@ -247,26 +336,65 @@ uvicorn app:app --host 0.0.0.0 --port 5001
 cd frontend
 npm install
 cp .env.example .env
-npm run dev            # http://localhost:3000
+npm run dev                # http://localhost:3000
 ```
+
+> **Note:** Next.js 14.2.4 has a known security advisory. Run `npm audit fix`
+> or upgrade to Next.js 14.2.25+ when possible.
 
 ---
 
-## 8. Verification checklist
+## 9. RAG Chat Architecture
+
+The platform includes a full RAG (Retrieval-Augmented Generation) system
+powered by PostgreSQL + pgvector:
+
+### Database Tables
+
+| Table | Purpose |
+|-------|---------|
+| `ai_config` | Model settings (embedding model, chat model, HF token) |
+| `rag_chats` | Individual chat sessions (isolated per user) |
+| `rag_chat_messages` | Messages per chat session (conversation memory) |
+| `rag_documents` | PDF text chunks + vector embeddings (per chat) |
+
+### How it works
+
+1. **New Chat**: Creates an isolated session. No access to other chats.
+2. **PDF Upload**: PDF is extracted → split into ~500-char chunks →
+   each chunk embedded via HuggingFace → stored in `rag_documents` with
+   `chat_id` scope.
+3. **Query**: User message is embedded → cosine similarity search against
+   ONLY this chat's documents → relevant chunks retrieved.
+4. **Memory**: Last 10 messages from this chat provide conversational
+   context. Other chats are invisible.
+5. **Response**: LLM receives system prompt + PDF context + conversation
+   history → generates answer.
+
+### AI Models (configurable via Admin → AI Config)
+
+- **Embedding**: `BAAI/bge-large-en-v1.5` (1024 dimensions)
+- **Chat LLM**: `meta-llama/Llama-3.1-8B-Instruct`
+- **Provider**: Hugging Face Inference API (or OpenAI as fallback)
+- **Token**: Set via Admin panel (stored encrypted-at-rest in `ai_config`)
+
+---
+
+## 10. Verification checklist
 
 - [ ] `curl http://localhost:4000/health` returns `{ ok: true }`.
 - [ ] `npm run smoke` (in `backend/`) prints `Smoke test passed.`.
-- [ ] Login as patient → `/patient` shows live vitals after
-      `npm run demo:ingest`.
-- [ ] Login as doctor → `/clinician` lists assigned patients.
+- [ ] Login as patient → `/patient` shows live vitals + chatbot icon.
+- [ ] Login as doctor → `/clinician` shows patient detail with vitals history.
 - [ ] Login as caregiver → `/caregiver` lists loved ones.
-- [ ] Login as admin → `/admin` shows metrics, audit log, user list.
+- [ ] Login as admin → `/admin` shows metrics, usage analytics, DB status,
+      AI config, and user management.
 - [ ] Register a new account → role is `patient`; cannot escalate.
 - [ ] WebSocket without a token is rejected (`4401 unauthorized`).
 
 ---
 
-## 9. Hardware references
+## 11. Hardware references
 
 - `BOM_RingModule_Ring Schematic_2026-05-16.xlsx` — ring module BoM
 - `BOM_WristModule_Wrist Schematic_2026-05-22.xlsx` — wrist module BoM

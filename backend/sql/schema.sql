@@ -126,6 +126,88 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS audit_logs_created_idx ON audit_logs(created_at DESC);
 
+-- ======================================================================
+-- RAG Chat Architecture (isolated per chat session, PDF knowledge)
+-- ======================================================================
+
+CREATE TABLE IF NOT EXISTS ai_config (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  key text UNIQUE NOT NULL,
+  value text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Insert defaults if not present
+INSERT INTO ai_config (key, value) VALUES
+  ('embedding_model', 'BAAI/bge-large-en-v1.5'),
+  ('chat_model', 'meta-llama/Llama-3.1-8B-Instruct'),
+  ('hf_token', ''),
+  ('provider', 'huggingface')
+ON CONFLICT (key) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS rag_chats (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  patient_id uuid REFERENCES patients(id) ON DELETE CASCADE,
+  user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  title text NOT NULL DEFAULT 'New Chat',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS rag_chats_patient_idx ON rag_chats(patient_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS rag_chats_user_idx ON rag_chats(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS rag_chat_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  chat_id uuid REFERENCES rag_chats(id) ON DELETE CASCADE NOT NULL,
+  role text NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+  content text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS rag_chat_messages_chat_idx ON rag_chat_messages(chat_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS rag_documents (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  chat_id uuid REFERENCES rag_chats(id) ON DELETE CASCADE NOT NULL,
+  patient_id uuid REFERENCES patients(id) ON DELETE CASCADE,
+  filename text NOT NULL,
+  chunk_index integer NOT NULL,
+  content text NOT NULL,
+  embedding vector(1024),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS rag_documents_chat_idx ON rag_documents(chat_id);
+CREATE INDEX IF NOT EXISTS rag_documents_embedding_idx ON rag_documents
+  USING ivfflat (embedding vector_cosine_ops) WITH (lists = 10);
+
+-- RLS for RAG tables
+ALTER TABLE rag_chats ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rag_chat_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rag_documents ENABLE ROW LEVEL SECURITY;
+
+DO $$
+DECLARE
+  t text;
+  pred text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['rag_chats', 'rag_chat_messages', 'rag_documents'] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS %I_scope ON %I', t, t);
+
+    IF t = 'rag_chats' THEN
+      pred := 'user_id::text = current_setting(''app.user_id'', true)
+               OR current_setting(''app.role'', true) IN (''service'', ''admin'')';
+    ELSE
+      pred := format(
+        'chat_id IN (SELECT id FROM rag_chats WHERE user_id::text = current_setting(''app.user_id'', true))
+         OR current_setting(''app.role'', true) IN (''service'', ''admin'')'
+      );
+    END IF;
+
+    EXECUTE format('CREATE POLICY %I_scope ON %I USING (%s)', t, t, pred);
+  END LOOP;
+END $$;
+
 -- Row-level security (RLS) for patient-scoped data.
 -- Bypass roles: 'service' (workers/seed scripts) and 'admin' (system owner).
 ALTER TABLE patients ENABLE ROW LEVEL SECURITY;

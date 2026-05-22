@@ -6,6 +6,7 @@
     "dev": "node src/index.js",
     "start": "node src/index.js",
     "seed": "node scripts/seed.js",
+    "seed:force": "node scripts/seed.js --force",
     "demo:ingest": "node scripts/demo_ingest.js",
     "smoke": "node scripts/smoke_test.js"
   },
