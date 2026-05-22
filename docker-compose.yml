@@ -56,7 +56,13 @@ services:
       retries: 5
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      # NEXT_PUBLIC_* vars are baked into the JS bundle at build time.
+      # In dev mode (no nginx) the browser talks directly to the backend.
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:4000
+        NEXT_PUBLIC_WS_URL: ws://localhost:4000
     env_file:
       - ./frontend/.env
     ports:

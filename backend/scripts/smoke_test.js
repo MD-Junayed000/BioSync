@@ -1,3 +1,19 @@
+/**
+ * Smoke test — runs against a LIVE backend + DB.
+ *
+ * Q: Will this affect my real data?
+ * A: NO. The smoke test:
+ *    - Only READS existing demo data (patients, vitals, alerts).
+ *    - Writes ONE vitals row via /ingest using the demo device key.
+ *    - Does NOT create or delete users, patients, or any other records.
+ *    - Is safe to run at any time on the demo DB without side-effects.
+ *
+ * If you see "Login failed: 401", run:
+ *   docker compose exec backend npm run seed:force
+ * That resets ONLY the demo data (demo users + demo patients) to the
+ * correct passwords. It does not touch any real user accounts.
+ */
+
 const dotenv = require("dotenv");
 const { Pool } = require("pg");
 const WebSocket = require("ws");
@@ -14,6 +30,12 @@ const pool = new Pool({
   password: process.env.DB_PASSWORD || "app",
   database: process.env.DB_NAME || "health",
 });
+
+const DEMO_CREDS = {
+  patient:   { email: "patient1@demo.local",  password: "PatientDemo!2026" },
+  admin:     { email: "admin@demo.local",      password: "AdminDemo!2026"   },
+  caregiver: { email: "caregiver@demo.local",  password: "CareDemo!2026"    },
+};
 
 const setServiceContext = async (client) => {
   await client.query("SELECT set_config('app.role', 'service', true)");
@@ -41,13 +63,18 @@ const getDemoIds = async () => {
   }
 };
 
-const login = async (email, password) => {
+const login = async (email, password, role) => {
   const res = await fetch(`${apiBase}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
   if (!res.ok) {
+    console.error(`\n❌  Login failed for ${email} (${res.status}).`);
+    console.error("    This usually means the DB has old passwords from a previous seed.");
+    console.error("    Fix it with:");
+    console.error("      docker compose exec backend npm run seed:force");
+    console.error("    Then re-run the smoke test.\n");
     throw new Error(`Login failed for ${email}: ${res.status}`);
   }
   return (await res.json()).token;
@@ -86,7 +113,7 @@ const waitForVitals = (patientId, deviceKey, token) =>
     const ws = new WebSocket(`${wsBase}/?token=${encodeURIComponent(token)}`);
     const timeout = setTimeout(() => {
       ws.close();
-      reject(new Error("WebSocket timed out"));
+      reject(new Error("WebSocket timed out waiting for vitals push"));
     }, 10000);
 
     ws.onopen = async () => {
@@ -107,8 +134,8 @@ const waitForVitals = (patientId, deviceKey, token) =>
           ws.close();
           resolve(payload);
         }
-      } catch (err) {
-        // ignore
+      } catch (_err) {
+        // ignore parse errors
       }
     };
     ws.onerror = (err) => {
@@ -119,52 +146,71 @@ const waitForVitals = (patientId, deviceKey, token) =>
   });
 
 const run = async () => {
+  // ── Pre-flight: check the backend is reachable ────────────────────────────
+  try {
+    const health = await fetch(`${apiBase}/health`);
+    if (!health.ok) throw new Error(`/health returned ${health.status}`);
+    const body = await health.json();
+    console.log(`  backend: ${body.service} (${body.env}) ✓`);
+  } catch (err) {
+    console.error(`\n❌  Backend is not reachable at ${apiBase}`);
+    console.error("    Make sure the containers are running:");
+    console.error("      docker compose up --build\n");
+    throw err;
+  }
+
+  // ── Pre-flight: demo data exists ─────────────────────────────────────────
   const { patientId, deviceKey } = await getDemoIds();
   if (!patientId || !deviceKey) {
-    throw new Error("Missing demo patient or device key (run npm run seed first)");
+    console.error("\n❌  Demo patient/device not found in the database.");
+    console.error("    Seed the database first:");
+    console.error("      docker compose exec backend npm run seed\n");
+    throw new Error("Missing demo patient or device key");
   }
+  console.log(`  demo patient: ${patientId} ✓`);
+  console.log(`  demo device : ${deviceKey} ✓`);
 
+  // ── Auth checks ───────────────────────────────────────────────────────────
   const patientToken = await login(
-    "patient1@demo.local",
-    "PatientDemo!2026",
+    DEMO_CREDS.patient.email, DEMO_CREDS.patient.password, "patient"
   );
-  const summary = await authedGet(
-    `/patients/${patientId}/summary`,
-    patientToken,
-  );
-  if (!summary.ok) throw new Error("Patient summary failed");
+  console.log("  patient login ✓");
 
-  // Admin is the system owner: should now succeed.
-  const adminToken = await login("admin@demo.local", "AdminDemo!2026");
-  const adminSummary = await authedGet(
-    `/patients/${patientId}/summary`,
-    adminToken,
+  const adminToken = await login(
+    DEMO_CREDS.admin.email, DEMO_CREDS.admin.password, "admin"
   );
-  if (!adminSummary.ok) {
-    throw new Error(
-      `Admin (owner) should access patient data, got ${adminSummary.status}`,
-    );
-  }
+  console.log("  admin login ✓");
 
-  // Caregiver should be allowed via patient_access.
   const caregiverToken = await login(
-    "caregiver@demo.local",
-    "CareDemo!2026",
+    DEMO_CREDS.caregiver.email, DEMO_CREDS.caregiver.password, "caregiver"
   );
-  const careSummary = await authedGet(
-    `/patients/${patientId}/summary`,
-    caregiverToken,
-  );
-  if (!careSummary.ok) throw new Error("Caregiver summary failed");
+  console.log("  caregiver login ✓");
 
+  // ── RBAC checks ───────────────────────────────────────────────────────────
+  const summary = await authedGet(`/patients/${patientId}/summary`, patientToken);
+  if (!summary.ok) throw new Error(`Patient summary failed: ${summary.status}`);
+  console.log("  patient can read own data ✓");
+
+  const adminSummary = await authedGet(`/patients/${patientId}/summary`, adminToken);
+  if (!adminSummary.ok) {
+    throw new Error(`Admin (owner) should access patient data, got ${adminSummary.status}`);
+  }
+  console.log("  admin (owner) can read patient data ✓");
+
+  const careSummary = await authedGet(`/patients/${patientId}/summary`, caregiverToken);
+  if (!careSummary.ok) throw new Error(`Caregiver summary failed: ${careSummary.status}`);
+  console.log("  caregiver can read assigned patient ✓");
+
+  // ── Realtime vitals via WebSocket + ingest ────────────────────────────────
   await waitForVitals(patientId, deviceKey, patientToken);
+  console.log("  realtime vitals push ✓");
 
-  console.log("Smoke test passed.");
+  console.log("\n✅  Smoke test passed.\n");
 };
 
 run()
   .then(() => pool.end())
   .catch((err) => {
-    console.error(err);
+    console.error(err.message);
     pool.end().finally(() => process.exit(1));
   });

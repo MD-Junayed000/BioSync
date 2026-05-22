@@ -1,0 +1,10 @@
+# Never copy these into the Docker build context — they're rebuilt inside
+# the image or are irrelevant to the production output.
+node_modules
+.next
+.env
+.env.*
+*.log
+README.md
+Dockerfile
+.dockerignore
