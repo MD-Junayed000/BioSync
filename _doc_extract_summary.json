@@ -1,0 +1,183 @@
+{
+  "proposal": {
+    "path": "c:\\Users\\ASUS\\Downloads\\Jawwad\\PROJECT_PROPOSAL_2008024.pdf",
+    "pages": 6,
+    "text": "Bachelor of Science in Electronics and Telecommunication\nEngineering\nProject Proposal\nIndustrial Grade Smart Health Watch for Continuous\nPhysiological Monitoring with Cloud-Based AI\nAssistance\nby\nMd. Shahriar Kibria Jawwad\nID: 2008024\nDepartment of Electronics and Telecommunication Engineering (ETE)\nChittagong University of Engineering & Technology (CUET)\nChattogram-4349, Bangladesh\nCHITTAGONG UNIVERSITY OF ENGINEERING & TECHNOLOGY\n(CUET)\n(THESIS / PROJECT PROPOSAL)\n1.Name of the Student:Md. Shahriar Kibria Jawwad\n2.ID:2008024Session:2023-24\n3.Present Address:Dr. Qudrat-E-Khuda Hall, CUET, Raojan, Chat-\ntogram\n4.Name of the Supervisor:Dr. Nursadul Mamun, Assistant Professor\n5.Name of the Department:Electronics and Telecommunication Engineering\n6.Tentative Project Title:Industrial Grade Smart Health Watch for Contin-\nuous Physiological Monitoring with Cloud-Based\nAI Assistance\n1. Introduction\nWearablehealthmonitoringdeviceshavegainedsignificantattentioninrecentyears\ndue to their ability to continuously track physiological conditions outside traditional\nmedical environments. Such systems allow users to observe important health parame-\nters in real time and can assist in the early detection of potential health abnormalities.\nMany commercially available smartwatches are capable of measuring parameters\nsuch as heart rate and physical activity. However, measurements taken from the wrist\noften suffer from signal noise and motion artifacts, which can reduce the accuracy\nof the collected data. In comparison, the human fingertip contains a dense network\nof capillaries, making it a more reliable location for capturing photoplethysmography\n(PPG) signals. For this reason, most clinical pulse oximeters use finger probes to\nmeasure heart rate and blood oxygen saturation levels.\nA preliminary prototype of a wearable monitoring system has already been devel-\noped in the laboratory. In the existing prototype, physiological signals are collected\nusing a finger-based sensor module connected to a wrist-mounted unit through a cable.\nThe wrist unit displays basic parameters such as heart rate and oxygen saturation.\nThe aim of this project is to further develop and upgrade the existing prototype\ninto a more complete system by incorporating wireless communication, cloud-based\ndata storage, mobile application support, and an AI-assisted monitoring mechanism\nfor analyzing physiological data.\n2. Objectives of the Project\nThe main objective of this project is to design and develop a wearable health\nmonitoring system capable of continuously measuring several important physiologi-\n2 of 6\ncal parameters and transmitting the collected data to a cloud platform for storage,\nmonitoring, and analysis.\nThe specific objectives of this work are as follows:\n(i) To design a compact finger-ring sensor module capable of measuring heart rate,\nblood oxygen saturation (SpO2), body temperature, ECG signals, and body\nmovement.\n(ii) To develop a wrist-mounted monitoring unit that can display the measured phys-\niological parameters in real time.\n(iii) To implement wireless communication between the finger sensing module and\nthe wrist unit.\n(iv) To develop a mobile application for real-time monitoring and visualization of\nphysiological data.\n(v) Toestablish acloud-based platformfor storingand managingthe collectedhealth\ndata.\n(vi) TointegrateanAI-basedmonitoringsystemthatcananalyzephysiologicaltrends\nand generate alerts when abnormal patterns are detected.\n3. Proposed System Architecture\nThe proposed system consists of three main components: a finger-ring sensing mod-\nule, a wrist-mounted monitoring unit, and a cloud-based health monitoring platform.\nThe finger-ring module serves as the primary sensing device of the system. It will\ncontainopticalsensorsforPPGmeasurementtodetermineheartrateandbloodoxygen\nsaturation. A temperature sensor will measure skin temperature, while electrodes will\nallow basic ECG signal acquisition. An accelerometer will detect body movement and\nactivity level.\nThe wrist-mounted unit will function as the main processing and display module.\nIt will receive sensor data from the finger ring using wireless communication such as\nBluetooth Low Energy (BLE). The collected data will be processed and displayed on\na small screen attached to the watch unit.\nThe wrist unit will also communicate with a smartphone application, which will\ntransmit the data to a cloud server through the internet.\nFigure 1: System Architecture of the Proposed Smart Health Monitoring System\n3 of 6\n4. AI-Based Health Monitoring\nAn AI-based monitoring module will be integrated within the cloud platform to\nanalyze physiological data collected from the wearable device. The system will observe\nparameters such as heart rate trends, oxygen saturation levels, and activity patterns\nover time.\nIfabnormalpatternsaredetected, theAImodulewillgeneratenotificationsthatare\ndelivered to the user through the mobile application. These notifications may include\nalerts or simple suggestions that help the user better understand their physiological\ncondition.\nThe AI component is intended to function as a supportive monitoring tool rather\nthan a diagnostic system. It aims to provide useful insights based on observed data\ntrends and help users maintain better awareness of their health status.\n5. Methodology\nThe proposed project will be carried out through several development phases that\ninclude hardware design, embedded system implementation, wireless communication,\nand cloud-based data processing. Each phase focuses on a specific component of\nthe overall system in order to ensure reliable data acquisition and efficient system\nintegration.\nIn the first phase, the hardware architecture of the system will be designed and\nappropriate sensors will be selected for physiological data acquisition. Sensors capable\nof measuring parameters such as heart rate, blood oxygen saturation (SpO2), body\ntemperature, ECG signals, and body movement will be considered. A compact sensing\nmodule will then be developed in the form of a finger ring, which allows reliable signal\nacquisition due to the high capillary density at the fingertip. Basic circuit design and\ncomponent integration will also be performed during this stage.\nThe second phase will involve embedded system development. The signals obtained\nfrom the sensors will be processed using a suitable microcontroller integrated within\nthe wearable system. Basic signal conditioning and filtering techniques will be applied\nto reduce noise and improve measurement reliability. After preprocessing, algorithms\nwill be implemented to extract meaningful physiological parameters such as heart rate\nand oxygen saturation from the raw sensor signals.\nIn the third phase, wireless communication between the finger-ring sensing module\nandthewrist-mountedmonitoringunitwillbeestablishedusingBluetoothLowEnergy\n(BLE) technology. The wrist unit will receive the processed data and display the\nmeasured parameters in real time. In addition, a mobile application will be developed\nto allow users to view real-time readings, monitor historical data, and interact with\nthe device through a smartphone interface.\nIn the final phase, a cloud-based platform will be implemented to store and man-\nage the collected physiological data. The cloud server will maintain a database of\nuser health records and support further analysis of the collected data. An AI-assisted\nmonitoring module will be integrated within the cloud system to observe physiolog-\nical trends over time and generate alerts or notifications when unusual patterns are\ndetected.\n4 of 6\nFigure 2: Data Flow of the Proposed Health Monitoring System\n5 of 6\n7. Expected Outcome\nUpon successful completion of this project, a fully functional wearable health mon-\nitoring system is expected to be developed. The system will be capable of continuously\ncollecting physiological data through a finger-ring sensor module, including heart rate,\noxygen saturation, body temperature, ECG, and activity levels, and transmitting it\nto a cloud platform for storage, analysis, and visualization.\nThe prototype will demonstrate the seamless integration of wearable sensing tech-\nnology, wireless communication, mobile applications, cloud computing, and AI-based\nhealth monitoring. In addition to serving as a proof-of-concept, the system may pro-\nvide a foundation for further research, enabling the development of more advanced\nwearable healthcare solutions and real-time patient monitoring systems.\n8. Conclusion\nThis project aims to design and implement a comprehensive wearable health mon-\nitoring system that combines reliable physiological data acquisition with intelligent\nanalysis. By integrating sensor technology, embedded processing, wireless communi-\ncation, mobile applications, and AI-assisted monitoring, the proposed system has the\npotential to enhance personal health awareness and facilitate early detection of abnor-\nmal health conditions. The successful development of this system will contribute to\nthe growing field of wearable healthcare devices and provide a practical platform for\nfuture research and innovation.\n6 of 6"
+  },
+  "sch_ring": {
+    "path": "c:\\Users\\ASUS\\Downloads\\Jawwad\\SCH_Ring Schematic_2026-05-16.pdf",
+    "pages": 3,
+    "text": "1\n1\n2\n2\n3\n3\n4\n4\n5\n5\n6\n6\nA A\nB B\nC C\nD D\n1\nSchematic Ring Schematic\nCreate at 2026-05-15\nUpdate at 2026-05-16\nBoard RingModule Page Power\nDrawn\nBioSyncReviewed\nVersion Size Page  1  Total  3\nV1.0 A4 EasyEDA.com\n+1\n-2\nLiPo\nU1\nLiPo Battery\n5V_IN5V_IN\nBAT+BAT+\nBAT+BAT+\nMCP 73831 Charging IC\nVOUT 5\nNC 4EN3 GND2 VIN1\n3V3 REGULATOR\nAP2112KU2\nBAT+BAT+ VCC_3V3VCC_3V3\nBAT+BAT+\n3.3V Power Rail\nGND\nGND\nGND\nGND\nGND\nGND\nGNDGND\nGND\nC2\n10uF\nC4\n1uF\nC1\n1uF\nC3\n4.7uF\nR1\n5k\u03a9\nR2\n2.2k\u03a9\nR3\n2.2k\u03a9\nSTAT 1VSS 2VBAT 3\nVDD4 PROG5\nU3\nMCP73831T-2DCI/OT\n5V_IN\nBAT+\nGND1\nVCC_3V\nLED1\nKT-0805G\nLED2\nKT-0603R\n1\n1\n2\n2\n3\n3\n4\n4\n5\n5\n6\n6\nA A\nB B\nC C\nD D\nSchematic Ring Schematic\nCreate at 2026-05-15\nUpdate at 2026-05-16\nBoard RingModule Page MCU\nDrawn\nBioSyncReviewed\nVersion Size Page  2  Total  3\nV1.0 A4 EasyEDA.com\nDEC11\nP0.00/XL12\nP0.01/XL23\nP0.02/AIN04\nP0.03/AIN15\nP0.04/AIN26\nP0.05/AIN37\nP0.068\nP0.079\nP0.0810\nP0.09/NFC111\nP0.10/NFC212\nVDD13\nP0.1114\nP0.1215\nP0.1316\nP0.14/TRACE317\nP0.15/TRACE218\nP0.16/TRACE119\nP0.1720\nP0.18/TRACEDATA[0]/SWO21\nP0.1922\nP0.20/TRACECLK23\nP0.21/RESET24 SWDCLK 25SWDIO 26P0.22 27P0.23 28P0.24 29ANT 30VSS 31DEC2 32DEC3 33XC1 34XC2 35VDD 36P0.25 37P0.26 38P0.27 39P0.28/AIN4 40P0.29/AIN5 41P0.30/AIN6 42P0.31/AIN7 43NC 44VSS 45DEC4 46DCC 47VDD 48EP 49\nU4\nNRF52832-QFAA-R\nVCC_3V3VCC_3V3\nVCC_3V3VCC_3V3VCC_3V3VCC_3V3\nSWDIOSWDIO\nSWDCLKSWDCLK\nSWDIO\nSWDCLK\n4\n2 1\n3\nX1\n32MHz\nVCC_3V3VCC_3V3\nNRF52832  MCU\nSDASDA\nSCLSCL\nINT_MAX30102INT_MAX30102\nINT_BMA400INT_BMA400\nINT_TMP117INT_TMP117\nGND\nGND\nGND\nGND\nGNDGND\nGND\nGND\nGND\nGND\nC11\n100nF\nC10\n100nF\nC6\n100nF\nC7\n1uF\nC8\n12pF\nC9\n12pF\nC5\n4.7uF\nR4\n10k\u03a9\nRF_OUTRF_OUTL1\n3.3nH C14\n1pF\nGND\nC15\n1uF\nGND\nC16\n100pF\nC17\n100pF\n1\n1\n2\n2\n3\n3\n4\n4\n5\n5\n6\n6\nA A\nB B\nC C\nD D\nSchematic Ring Schematic\nCreate at 2026-05-15\nUpdate at 2026-05-16\nBoard RingModule Page Sensors\nDrawn\nBioSyncReviewed\nVersion Size Page  3  Total  3\nV1.0 A4 EasyEDA.com\nSDASDA\nSCLSCL\nN.C. 14\nINT# 13\nGND 12\nVDD 11\nVLED+ 10\nVLED+ 9\nN.C. 8N.C.7 N.C.6 N.C.5 PGND4 SDA3 SCL2 N.C.1\nU5\nMAX30102EFD+T\nVCC_3V3VCC_3V3\nINT_MAX30102INT_MAX30102 SDO1\nSDX2\nVDDIO3\nNC4\nINT15\nINT26 VDD 7GNDIO 8GND 9CSB 10NC 11SCX 12\nU6\nBMA400\nVCC_3V3VCC_3V3\nVCC_3V3VCC_3V3\nINT_BMA400INT_BMA400\nSCL1\nGND2\nALERT3 ADD0 4V+ 5SDA 6\nEP 7\nU7\nTMP117MAIDRVR\nVCC_3V3VCC_3V3\nINT_TMP117INT_TMP117\nVCC_3V3VCC_3V3\nVCC_3V3VCC_3V3\nI2C Shared BUS\nMAX30102 Sensor BMA400 Sensor TMP117 Sensor\nGND\nGND\nGND\nGND\nGND\nVCC_3V3VCC_3V3\nVCC_3V3VCC_3V3\nGND\nGND GND\nGND\nC12\n4.7uF\nC13\n4.7uF\nR5\n4.7k\u03a9\nR6\n4.7k\u03a9\nVCC_3V3VCC_3V3"
+  },
+  "sch_wrist": {
+    "path": "c:\\Users\\ASUS\\Downloads\\Jawwad\\SCH_Wrist Schematic_2026-05-21.pdf",
+    "pages": 3,
+    "text": "1\n1\n2\n2\n3\n3\n4\n4\n5\n5\n6\n6\nA A\nB B\nC C\nD D\nSchematic Wrist Schematic\nCreate at 2026-05-16\nUpdate at 2026-05-17\nBoard WristModule Page Power\nDrawn\nBioSyncReviewed\nVersion Size Page  1  Total  3\nV1.0 A4 EasyEDA.com\nSTAT 1VSS 2VBAT 3\nVDD4 PROG5\nU3\nMCP73831T-2DCI/OT\n5V_IN5V_IN\nPOGO_5V\nGND\nPOGO_GND\nBAT+BAT+\nC3\n4.7uF\nGND\nC4\n1uF\nGND\nR4\n10k\u03a9\nGND\nR2\n2.2k\u03a9\nLED2\nKT-0603R\nR3\n2.2k\u03a9\nLED1\nKT-0805G GND\nMCP 73831 Charging IC\n+1\n-2\nLiPo\nU1\nLiPo Battery\nBAT+BAT+\nGND\nBAT+\nVOUT 5\nNC 4EN3 GND2 VIN1\n3V3 REGULATOR\nAP2112KU2\nBAT+BAT+ VCC_3V3VCC_3V3\nBAT+BAT+\n3.3V Power Rail\nGNDGND\nGND\nC2\n10uF\nVCC_3V3\nC5\n10uF\n1\n1\n2\n2\n3\n3\n4\n4\n5\n5\n6\n6\nA A\nB B\nC C\nD D\nSchematic Wrist Schematic\nCreate at 2026-05-17\nUpdate at 2026-05-21\nBoard WristModule Page MCU\nDrawn\nBioSyncReviewed\nVersion Size Page  2  Total  3\nV1.0 A4 EasyEDA.com\nGND1\n3V32\nEN3\nIO44\nIO55\nIO66\nIO77\nIO158\nIO169\nIO1710\nIO1811\nIO812\nIO1913\nIO2014\nIO315\nIO4616\nIO917\nIO1018\nIO1119\nIO1220\nIO1321\nIO1422\nIO2123\nIO4724\nIO4825\nIO4526\nIO0 27IO35 28IO36 29IO37 30IO38 31IO39 32IO40 33IO41 34IO42 35RXD0 36TXD0 37IO2 38IO1 39GND 40\nGND 41\nU4\n2.4GHz\nGND\nGNDVCC_3V3VCC_3V3 C6\n100nF\nC7\n100nF\nGND\nGND\nC8\n22uF\nGND\nR5 10k\u03a9\nENEN\nVCC_3V3VCC_3V3\nC9\n100nF\nGND\nR6 10k\u03a9\nVCC_3V3VCC_3V3\n21\nSW2\nTS-1088-AR02016\nGND\n1\n2\n3\n4\nP1\nUART\nVCC_3V3VCC_3V3\nGND\nUART_RXUART_RX\nUART_TXUART_TX\nSPI_SCKSPI_SCK\nSPI_MOSISPI_MOSI\nSPI_CSSPI_CS\nI2C_SDAI2C_SDA\nI2C_SCLI2C_SCL\nGPS_TXGPS_TX\nGPS_RXGPS_RX\nSPI_RSTSPI_RST\nSPI_DCSPI_DC\nBUZZER_CTRLBUZZER_CTRL\nMOTOR_CTRLMOTOR_CTRL\n21SW3 TOUCH_INTTOUCH_INT\nR10\n4.7k\u03a9\nVCC_3V3VCC_3V3\nR11 4.7k\u03a9\nVCC_3V3VCC_3V3\nESP32-S3-WROOM-1 MCU Core\nIMU_INTIMU_INT\n1\n1\n2\n2\n3\n3\n4\n4\n5\n5\n6\n6\nA A\nB B\nC C\nD D\nSchematic Wrist Schematic\nCreate at 2026-05-17\nUpdate at 2026-05-21\nBoard WristModule Page Peripherals\nDrawn\nBioSyncReviewed\nVersion Size Page  3  Total  3\nV1.0 A4 EasyEDA.com\n11\n22\n33\n44\n55\n66\n77\n88\n99\n1010\n1111\n1212\n1313\n1414\n1515\n1616\n1717\n1818\n1919\n2020\n2121\n2222\n2323\n2424\n2525 26 26\nFPC1\nAFC01-S24FCA-00\nR7\n10\u03a9\nVCC_3V3VCC_3V3\nGND\nVCC_3V3VCC_3V3\nVCC_3V3VCC_3V3\nGND\nVCC_3V3VCC_3V3\nSPI_RSTSPI_RST\nSPI_CSSPI_CS\nSPI_DCSPI_DC\nSPI_SCKSPI_SCK\nSPI_MOSISPI_MOSI\nGND\nGND\nSPI_MOSI\nSPI_SCK\n11\n22\n33\n44\n55\n66\n77 8 8\nFPC2\nFPC-05F-6PH20\n24 Pin FPC Header for Display\nGND\nVCC_3V3VCC_3V3\nI2C_SDAI2C_SDA\nI2C_SCLI2C_SCL\nTOUCH_INTTOUCH_INT\nTOUCH_RSTTOUCH_RST\nGND\nGND\n6 Pin FPC Header for\nTouch Panel Interface\nSDO/SA01\nSDx2\nSCx3\nINT14\nVDDIO5\nGND6\nGND7 VDD 8INT2 9NC 10NC 11CS 12SCL 13SDA 14\nU5\nLSM6DS3TR-C\nVCC_3V3VCC_3V3\nVCC_3V3VCC_3V3\nGND\nC10100nF\nGND\nC11\n100nF\nGND\nVCC_3V3VCC_3V3\nGND\nIMU_INTIMU_INT\nI2C_SDAI2C_SDA\nI2C_SCLI2C_SCL\nLSM6DS3  Accelerometer Sensor\nGND1\nTXD2\nRXD3\nTIMEPULSE4\nEXTINT5\nV_BCKP6\nV_IO7\nVCC8\nRESET_N9 GND 10RF_IN 11GND 12LNA_EN 13VCC_RF 14VIO_SEL 15SDA 16SCL 17SAFEBOOT_N 18\nU7\nMAX-M10S-00B\nVCC_3V3VCC_3V3\nC14\n10uF\nC15\n100nF\nGND GND\nR14\n10k\u03a9\nVCC_3V3VCC_3V3\nGND\nGND\nGPS_RXGPS_RX\nGPS_TXGPS_TX\nVCC_3V3VCC_3V3\nGND\nGNSS_RFGNSS_RF\n12 3\nRF1\n6GHz\nGNSS_RFGNSS_RF\nGND\nGND\nu-blox MAX-M10S GNSS & IPEX1 Connector\nQ1\nAO3400A\nR15\n1k\u03a9\nBUZZER_CTRLBUZZER_CTRL\n+\nBUZZER1\n2.7kHzVCC_3V3VCC_3V3\nDRAIN1DRAIN1\nDRAIN1DRAIN1\nGND\nR16\n100k\u03a9\nGND\nD1\n1N4148\n11\n22\nU8\nLCM0827A3038F\nQ2\nAO3400A\nR17\n1k\u03a9\nDRAIN2DRAIN2\nGND\nR18\n100k\u03a9\nGND\nMOTOR_CTRLMOTOR_CTRL VCC_3V3VCC_3V3\nDRAIN2DRAIN2\nD3\nSS14\nMLT-8530 Buzzer Module\nFlat Vibration Motor Module\nC16\n100nF\nGND\nC17\n10uF\nGND"
+  },
+  "bom_ring": {
+    "path": "c:\\Users\\ASUS\\Downloads\\Jawwad\\BOM_RingModule_Ring Schematic_2026-05-16.xlsx",
+    "sheets": {
+      "BOM_RingModule_Ring Schematic_2": {
+        "rows": 23,
+        "cols": 10,
+        "columns": [
+          "No.",
+          "Quantity",
+          "Comment",
+          "Designator",
+          "Footprint",
+          "Value",
+          "Manufacturer Part",
+          "Manufacturer",
+          "Supplier Part",
+          "Supplier"
+        ],
+        "head": [
+          {
+            "No.": 1,
+            "Quantity": 6,
+            "Comment": "Test-Point",
+            "Designator": "5V_IN,BAT+,GND1,SWDCLK,SWDIO,VCC_3V",
+            "Footprint": "Test-Point-0.5mm",
+            "Value": "",
+            "Manufacturer Part": "",
+            "Manufacturer": "",
+            "Supplier Part": "",
+            "Supplier": ""
+          },
+          {
+            "No.": 2,
+            "Quantity": 4,
+            "Comment": "1uF",
+            "Designator": "C1,C4,C7,C15",
+            "Footprint": "C0603",
+            "Value": "1uF",
+            "Manufacturer Part": "CL10A105KO8NNNC",
+            "Manufacturer": "SAMSUNG(\u4e09\u661f)",
+            "Supplier Part": "C1592",
+            "Supplier": "LCSC"
+          },
+          {
+            "No.": 3,
+            "Quantity": 1,
+            "Comment": "10uF",
+            "Designator": "C2",
+            "Footprint": "C0603",
+            "Value": "10uF",
+            "Manufacturer Part": "CL10A106KP8NNNC",
+            "Manufacturer": "SAMSUNG(\u4e09\u661f)",
+            "Supplier Part": "C19702",
+            "Supplier": "LCSC"
+          },
+          {
+            "No.": 4,
+            "Quantity": 4,
+            "Comment": "4.7uF",
+            "Designator": "C3,C5,C12,C13",
+            "Footprint": "C0603",
+            "Value": "4.7uF",
+            "Manufacturer Part": "CL10A475KP8NNNC",
+            "Manufacturer": "SAMSUNG(\u4e09\u661f)",
+            "Supplier Part": "C1705",
+            "Supplier": "LCSC"
+          },
+          {
+            "No.": 5,
+            "Quantity": 3,
+            "Comment": "100nF",
+            "Designator": "C6,C10,C11",
+            "Footprint": "C0402",
+            "Value": "100nF",
+            "Manufacturer Part": "CL05B104KO5NNNC",
+            "Manufacturer": "SAMSUNG(\u4e09\u661f)",
+            "Supplier Part": "C1525",
+            "Supplier": "LCSC"
+          }
+        ]
+      }
+    }
+  },
+  "bom_wrist": {
+    "path": "c:\\Users\\ASUS\\Downloads\\Jawwad\\BOM_WristModule_Wrist Schematic_2026-05-22.xlsx",
+    "sheets": {
+      "BOM_WristModule_Wrist Schematic": {
+        "rows": 30,
+        "cols": 10,
+        "columns": [
+          "No.",
+          "Quantity",
+          "Comment",
+          "Designator",
+          "Footprint",
+          "Value",
+          "Manufacturer Part",
+          "Manufacturer",
+          "Supplier Part",
+          "Supplier"
+        ],
+        "head": [
+          {
+            "No.": 1,
+            "Quantity": 6,
+            "Comment": "Test-Point",
+            "Designator": "BAT+,POGO_5V,POGO_GND,SPI_MOSI,SPI_SCK,VCC_3V3",
+            "Footprint": "Test-Point-0.5mm",
+            "Value": "",
+            "Manufacturer Part": "",
+            "Manufacturer": "",
+            "Supplier Part": "",
+            "Supplier": ""
+          },
+          {
+            "No.": 2,
+            "Quantity": 1,
+            "Comment": "2.7kHz",
+            "Designator": "BUZZER1",
+            "Footprint": "BUZ-SMD_4P-L8.5-W8.5-P8.50-BR",
+            "Value": "2.7kHz",
+            "Manufacturer Part": "MLT-8530",
+            "Manufacturer": "\u534e\u80fd",
+            "Supplier Part": "C94599",
+            "Supplier": "LCSC"
+          },
+          {
+            "No.": 3,
+            "Quantity": 4,
+            "Comment": "10uF",
+            "Designator": "C2,C5,C14,C17",
+            "Footprint": "C0603",
+            "Value": "10uF",
+            "Manufacturer Part": "CL10A106KP8NNNC",
+            "Manufacturer": "SAMSUNG(\u4e09\u661f)",
+            "Supplier Part": "C19702",
+            "Supplier": "LCSC"
+          },
+          {
+            "No.": 4,
+            "Quantity": 1,
+            "Comment": "4.7uF",
+            "Designator": "C3",
+            "Footprint": "C0603",
+            "Value": "4.7uF",
+            "Manufacturer Part": "CL10A475KP8NNNC",
+            "Manufacturer": "SAMSUNG(\u4e09\u661f)",
+            "Supplier Part": "C1705",
+            "Supplier": "LCSC"
+          },
+          {
+            "No.": 5,
+            "Quantity": 1,
+            "Comment": "1uF",
+            "Designator": "C4",
+            "Footprint": "C0603",
+            "Value": "1uF",
+            "Manufacturer Part": "CL10A105KO8NNNC",
+            "Manufacturer": "SAMSUNG(\u4e09\u661f)",
+            "Supplier Part": "C1592",
+            "Supplier": "LCSC"
+          }
+        ]
+      }
+    }
+  }
+}

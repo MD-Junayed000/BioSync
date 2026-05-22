@@ -1,0 +1,14 @@
+@base = http://localhost:4000
+
+### Login
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "patient1@demo.local",
+  "password": "patient123"
+}
+
+### Patient summary (replace token and id)
+GET {{base}}/patients/{{patientId}}/summary
+Authorization: Bearer {{token}}
