@@ -124,15 +124,14 @@ To inspect it:
 
 ```bash
 # list every table
-docker compose exec db psql -U app -d health -c "\dt"
+docker compose exec db psql -U app -d health -c "\dt" #to quit use "\q"
 
 # row counts
-docker compose exec db psql -U app -d health -c \
-  "SELECT relname, n_live_tup FROM pg_stat_user_tables ORDER BY relname;"
+docker compose exec db psql -U app -d health -c "SELECT relname, n_live_tup FROM pg_stat_user_tables ORDER BY relname;"
+
 
 # sample rows
-docker compose exec db psql -U app -d health -c \
-  "SELECT id, display_name, created_at FROM patients LIMIT 5;"
+docker compose exec db psql -U app -d health -c "SELECT id, display_name, created_at FROM patients LIMIT 5;"
 ```
 
 The schema lives in [`backend/sql/schema.sql`](backend/sql/schema.sql) and
