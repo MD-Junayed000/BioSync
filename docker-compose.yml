@@ -1,3 +1,11 @@
+# Base compose file: developer mode.
+# Each service is reachable on the host so you can curl / inspect them.
+#
+# For production with TLS termination via nginx:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build
+# That overlay adds the nginx service and removes direct backend/frontend
+# port exposure -- only nginx (80/443) is reachable from the host.
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -9,6 +17,11 @@ services:
       - "5432:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   worker:
     build: ./worker
@@ -17,7 +30,13 @@ services:
     ports:
       - "5001:5001"
     depends_on:
-      - db
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   backend:
     build: ./backend
@@ -26,8 +45,15 @@ services:
     ports:
       - "4000:4000"
     depends_on:
-      - db
-      - worker
+      db:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:4000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   frontend:
     build: ./frontend
@@ -36,7 +62,8 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_started
 
 volumes:
   db_data:

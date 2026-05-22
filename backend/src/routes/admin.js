@@ -9,6 +9,7 @@ const {
 } = require("../auth");
 const { withService } = require("../db");
 const config = require("../config");
+const { fetchWithTimeout } = require("../lib/http");
 
 const router = express.Router();
 
@@ -247,7 +248,11 @@ router.get("/db-status", async (_req, res) => {
 // --- AI Config (proxy to worker) ---
 router.get("/ai-config", async (_req, res) => {
   try {
-    const response = await fetch(`${config.aiWorkerUrl}/rag/config`);
+    const response = await fetchWithTimeout(
+      `${config.aiWorkerUrl}/rag/config`,
+      {},
+      10000,
+    );
     if (!response.ok) throw new Error("Worker error");
     const data = await response.json();
     return res.json(data);
@@ -258,11 +263,15 @@ router.get("/ai-config", async (_req, res) => {
 
 router.post("/ai-config", async (req, res) => {
   try {
-    const response = await fetch(`${config.aiWorkerUrl}/rag/config`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req.body),
-    });
+    const response = await fetchWithTimeout(
+      `${config.aiWorkerUrl}/rag/config`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req.body),
+      },
+      10000,
+    );
     if (!response.ok) throw new Error("Worker error");
     const data = await response.json();
     auditLog({

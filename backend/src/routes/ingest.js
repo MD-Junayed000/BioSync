@@ -1,6 +1,7 @@
 const express = require("express");
 const { withService } = require("../db");
 const config = require("../config");
+const { fetchWithTimeout } = require("../lib/http");
 
 const router = express.Router();
 
@@ -67,11 +68,15 @@ router.post("/", async (req, res) => {
 
   if (config.aiWorkerUrl) {
     try {
-      const response = await fetch(`${config.aiWorkerUrl}/analyze`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ patient_id: device.patient_id }),
-      });
+      const response = await fetchWithTimeout(
+        `${config.aiWorkerUrl}/analyze`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ patient_id: device.patient_id }),
+        },
+        10000,
+      );
 
       if (response.ok && req.app.locals.broadcastPatient) {
         const payload = await response.json();

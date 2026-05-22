@@ -7,6 +7,21 @@ const pool = new Pool({
   user: config.db.user,
   password: config.db.password,
   database: config.db.database,
+  // Bound how long we wait to acquire a connection. Without this, a sick
+  // database can cause requests to pile up and exhaust event loop memory.
+  connectionTimeoutMillis: 5000,
+  // Bound how long an idle client stays in the pool before being recycled.
+  idleTimeoutMillis: 30000,
+  // Cap pool size so a runaway request burst can't open hundreds of
+  // connections to Postgres.
+  max: 20,
+});
+
+pool.on("error", (err) => {
+  // Idle clients can emit errors (e.g., DB restart). Log so it's visible
+  // and let the next request reconnect.
+  // eslint-disable-next-line no-console
+  console.error("pg pool idle client error:", err.message);
 });
 
 const query = (text, params) => pool.query(text, params);

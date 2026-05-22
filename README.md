@@ -5,19 +5,22 @@ End-to-end reference stack for a wearable health-monitoring product:
 ```
 Ring  ─┐
        │  BLE / serial
-Wrist ─┴──► Backend (Express + Postgres) ──► Worker (FastAPI + HuggingFace/OpenAI)
-                       │                          │
-                       ├── REST + WebSocket ──────┤
-                       ▼                          ▼
-                  Next.js Dashboard          AI insights / RAG chat
+Wrist ─┴──► nginx (TLS) ──► Backend (Express + Postgres) ──► Worker (FastAPI + HF/OpenAI)
+                  │
+                  ├── REST + WebSocket ──► Browser (Next.js dashboard)
+                  └── HTTPS / WSS only public surface
 ```
 
 | Service   | Tech                                          | Default port |
 | --------- | --------------------------------------------- | ------------ |
+| `nginx`   | nginx 1.27 (TLS termination, prod profile)    | 80 / 443     |
 | `db`      | PostgreSQL 16 + `pgvector`                    | 5432         |
 | `backend` | Node.js 20 + Express + `ws`                   | 4000         |
 | `worker`  | Python 3.10 + FastAPI + HuggingFace/OpenAI    | 5001         |
 | `frontend`| Next.js 14 (App Router)                       | 3000         |
+
+> See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full system
+> architecture, data flows, threat model, and tech-choice rationale.
 
 ---
 
@@ -41,6 +44,26 @@ docker compose exec backend npm run smoke  # end-to-end smoke test
 ```
 
 Open the dashboard at <http://localhost:3000> and sign in.
+
+### Production mode with nginx + TLS
+
+```bash
+./nginx/dev-cert.sh                    # local self-signed cert (or mount real Let's Encrypt certs)
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.prod.yml \
+  up --build
+```
+
+Now only nginx is reachable from the host (ports 80 + 443). Backend,
+frontend, worker, and db talk over the internal Docker network.
+
+Open <https://localhost/> and accept the self-signed cert.
+
+In real deployments, run `certbot` and mount the resulting
+`fullchain.pem` + `privkey.pem` into `nginx/certs/`.
+
+See [`nginx/README.md`](nginx/README.md) for full TLS setup details.
 
 ### Demo credentials (development only)
 
@@ -85,6 +108,10 @@ docker-compose.yml
 ---
 
 ## 4. Architecture answers (FAQ)
+
+> For full diagrams (system overview, data flows, ER diagram) and the
+> rationale behind each tech choice, see
+> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ### 4.1 Which database is used? Where is the data?
 
@@ -339,8 +366,9 @@ cp .env.example .env
 npm run dev                # http://localhost:3000
 ```
 
-> **Note:** Next.js 14.2.4 has a known security advisory. Run `npm audit fix`
-> or upgrade to Next.js 14.2.25+ when possible.
+> **Note:** Next.js is pinned to 14.2.32 to clear earlier security
+> advisories. Run `npm audit` to verify there are no new findings before
+> a release.
 
 ---
 

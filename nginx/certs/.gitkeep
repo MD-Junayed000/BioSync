@@ -1,0 +1,2 @@
+# Certs go here. dev-cert.sh writes fullchain.pem + privkey.pem.
+# In production, mount real Let's Encrypt certs at /etc/nginx/certs/.
