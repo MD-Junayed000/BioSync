@@ -1,147 +1,90 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
-import { apiGet, login } from "../../lib/api";
+import { useEffect, useState } from "react";
+import RoleGuard from "../../components/RoleGuard";
+import Topbar from "../../components/Topbar";
+import { SessionUser, apiGet } from "../../lib/api";
 
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:4000";
-
-type Patient = {
-  id: string;
-  display_name: string;
-};
-
+type Patient = { id: string; display_name: string };
 type Vital = {
-  ts?: string;
   heart_rate?: number;
   spo2?: number;
   temperature_c?: number;
   motion?: number;
   steps?: number;
 };
-
-type AlertItem = {
-  ts: string;
-  severity: string;
-  message: string;
-};
+type AlertItem = { ts: string; severity: string; message: string };
 
 export default function ClinicianPage() {
-  const [email, setEmail] = useState("doctor@demo.local");
-  const [password, setPassword] = useState("doctor123");
-  const [token, setToken] = useState("");
-  const [signedIn, setSignedIn] = useState(false);
+  return (
+    <RoleGuard allow={["doctor"]}>
+      {({ user, token, signOut }) => (
+        <ClinicianDashboard
+          user={user}
+          token={token}
+          signOut={signOut}
+        />
+      )}
+    </RoleGuard>
+  );
+}
+
+function ClinicianDashboard({
+  user,
+  token,
+  signOut,
+}: {
+  user: SessionUser;
+  token: string;
+  signOut: () => void;
+}) {
   const [patients, setPatients] = useState<Patient[]>([]);
-  const [selectedPatient, setSelectedPatient] = useState("");
+  const [selected, setSelected] = useState<string>("");
   const [vitals, setVitals] = useState<Vital | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleLogin = async () => {
-    const result = await login(apiBase, email, password);
-    setToken(result.token);
-    setSignedIn(true);
-  };
-
-  const handleLogout = () => {
-    setToken("");
-    setSignedIn(false);
-    setPatients([]);
-    setSelectedPatient("");
-    setVitals(null);
-    setAlerts([]);
-  };
-
-  const loadPatients = async () => {
-    if (!token) {
-      alert("Login first.");
-      return;
-    }
-    const result = await apiGet(apiBase, "/clinicians/patients", token);
-    setPatients(result.items || []);
-  };
+  useEffect(() => {
+    apiGet("/clinicians/patients", token)
+      .then((r) => setPatients(r.items || []))
+      .catch((err) => setError((err as Error).message));
+  }, [token]);
 
   const loadSummary = async (patientId: string) => {
-    if (!token || !patientId) {
-      return;
+    setSelected(patientId);
+    try {
+      const r = await apiGet(`/patients/${patientId}/summary`, token);
+      setVitals(r.vitals || null);
+      setAlerts(r.alerts || []);
+    } catch (err) {
+      setError((err as Error).message);
     }
-    const result = await apiGet(
-      apiBase,
-      `/patients/${patientId}/summary`,
-      token,
-    );
-    setVitals(result.vitals || null);
-    setAlerts(result.alerts || []);
   };
 
   return (
     <main>
-      <header>
-        <div>
-          <h1>Clinician Analytics</h1>
-          <p className="badge">Assigned patient overview</p>
-        </div>
-        <Link className="button" href="/">
-          Back to Dashboard
-        </Link>
-      </header>
+      <Topbar
+        title="Clinician Analytics"
+        subtitle={`${patients.length} assigned`}
+        user={user}
+        onSignOut={signOut}
+      />
+      {error && <p className="error">{error}</p>}
 
       <div className="grid" style={{ marginBottom: 18 }}>
         <div className="card">
-          <h3>Clinician Login</h3>
-          <label>Email</label>
-          <input
-            className="input"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <label>Password</label>
-          <input
-            className="input"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <button
-            className="button secondary"
-            onClick={handleLogin}
-            style={{ marginTop: 10 }}
-          >
-            Sign In
-          </button>
-          {signedIn && (
-            <button
-              className="button"
-              onClick={handleLogout}
-              style={{ marginTop: 10 }}
-            >
-              Sign Out
-            </button>
-          )}
-          <button
-            className="button"
-            onClick={loadPatients}
-            style={{ marginTop: 10 }}
-          >
-            Load Patients
-          </button>
-        </div>
-
-        <div className="card">
           <h3>Assigned Patients</h3>
           <div className="list">
-            {patients.map((patient) => (
+            {patients.map((p) => (
               <button
-                key={patient.id}
-                className="button"
-                onClick={() => {
-                  setSelectedPatient(patient.id);
-                  loadSummary(patient.id);
-                }}
+                key={p.id}
+                className={`button ${selected === p.id ? "" : "secondary"}`}
+                onClick={() => loadSummary(p.id)}
               >
-                {patient.display_name}
+                {p.display_name}
               </button>
             ))}
-            {patients.length === 0 && <p>No assigned patients yet.</p>}
+            {patients.length === 0 && <p>No assigned patients.</p>}
           </div>
         </div>
 
@@ -163,10 +106,9 @@ export default function ClinicianPage() {
         <div className="card">
           <h3>Recent Alerts</h3>
           <div className="list">
-            {alerts.map((alert, index) => (
-              <div key={`${alert.ts}-${index}`}>
-                <strong>{alert.severity.toUpperCase()}</strong> -{" "}
-                {alert.message}
+            {alerts.map((a, i) => (
+              <div key={`${a.ts}-${i}`}>
+                <strong>{a.severity.toUpperCase()}</strong> - {a.message}
               </div>
             ))}
             {alerts.length === 0 && <p>No alerts.</p>}
@@ -174,8 +116,8 @@ export default function ClinicianPage() {
         </div>
       </div>
 
-      {selectedPatient && (
-        <p className="badge">Selected patient ID: {selectedPatient}</p>
+      {selected && (
+        <p className="badge">Selected patient ID: {selected}</p>
       )}
     </main>
   );

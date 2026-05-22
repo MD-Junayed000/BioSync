@@ -1,14 +1,52 @@
 @base = http://localhost:4000
 
-### Login
+### Health
+GET {{base}}/health
+
+### Register (patient self-signup)
+POST {{base}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "new.patient@example.com",
+  "password": "ChangeMe!2026Strong",
+  "displayName": "New Patient"
+}
+
+### Login (patient demo)
 POST {{base}}/auth/login
 Content-Type: application/json
 
 {
   "email": "patient1@demo.local",
-  "password": "patient123"
+  "password": "PatientDemo!2026"
 }
 
-### Patient summary (replace token and id)
+### Login (admin / system owner)
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@demo.local",
+  "password": "AdminDemo!2026"
+}
+
+### Me
+GET {{base}}/auth/me
+Authorization: Bearer {{token}}
+
+### Patient summary
 GET {{base}}/patients/{{patientId}}/summary
 Authorization: Bearer {{token}}
+
+### Admin metrics (owner)
+GET {{base}}/admin/metrics
+Authorization: Bearer {{adminToken}}
+
+### Admin: list users
+GET {{base}}/admin/users
+Authorization: Bearer {{adminToken}}
+
+### Admin: audit log
+GET {{base}}/admin/audit-logs?limit=50
+Authorization: Bearer {{adminToken}}
