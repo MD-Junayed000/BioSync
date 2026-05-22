@@ -99,13 +99,28 @@ def get_recent_messages(patient_id: str, limit: int = 8):
 
 
 def save_embedding(message_id: str, patient_id: str, embedding):
+    """
+    Saves the embedding only if its length matches the column dimension.
+
+    The legacy chat_embeddings.embedding column is vector(1536) (OpenAI sized).
+    HuggingFace BGE produces 1024-dim vectors. We skip silently rather than
+    crashing the chat path when the admin switches providers.
+    """
     if embedding is None:
         return
-    with db_cursor() as cur:
-        cur.execute(
-            "INSERT INTO chat_embeddings (message_id, patient_id, embedding) VALUES (%s, %s, %s)",
-            (message_id, patient_id, embedding),
-        )
+    expected_dims = 1536
+    if hasattr(embedding, "__len__") and len(embedding) != expected_dims:
+        # Dimension mismatch: provider was switched after the schema was
+        # created. Skip persistence rather than break the chat flow.
+        return
+    try:
+        with db_cursor() as cur:
+            cur.execute(
+                "INSERT INTO chat_embeddings (message_id, patient_id, embedding) VALUES (%s, %s, %s)",
+                (message_id, patient_id, embedding),
+            )
+    except Exception as e:
+        print(f"save_embedding skipped: {e}")
 
 
 def find_similar_messages(patient_id: str, embedding, limit: int = 3):
@@ -162,6 +177,20 @@ def get_rag_messages(chat_id: str, limit: int = 20):
 
 
 def insert_rag_document_chunk(chat_id: str, patient_id: str, filename: str, chunk_index: int, content: str, embedding):
+    """
+    Insert a PDF chunk only if its embedding matches the rag_documents
+    column dimension (1024 for BGE). If a different model is configured we
+    return None so the caller can record a partial failure.
+    """
+    if embedding is None:
+        return None
+    expected_dims = 1024
+    if hasattr(embedding, "__len__") and len(embedding) != expected_dims:
+        print(
+            f"rag_documents skip: embedding has {len(embedding)} dims, "
+            f"expected {expected_dims}. Reconfigure the embedding model."
+        )
+        return None
     with db_cursor() as cur:
         cur.execute(
             """INSERT INTO rag_documents (chat_id, patient_id, filename, chunk_index, content, embedding)

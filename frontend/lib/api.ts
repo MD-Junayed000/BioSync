@@ -1,7 +1,13 @@
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:4000";
-export const WS_BASE =
-  process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:4000";
+// When the frontend is served behind a reverse proxy (nginx) on the same
+// origin, we want relative paths so the browser hits the same host.
+//   - In dev, set NEXT_PUBLIC_API_BASE_URL=http://localhost:4000 explicitly.
+//   - In nginx mode, leave it empty so we use "" (same origin) and the proxy
+//     routes /api/* and /ws to the backend container.
+const rawApi = process.env.NEXT_PUBLIC_API_BASE_URL;
+const rawWs = process.env.NEXT_PUBLIC_WS_URL;
+
+export const API_BASE = rawApi ?? "http://localhost:4000";
+export const WS_BASE = rawWs ?? "ws://localhost:4000";
 
 export type Role = "admin" | "doctor" | "caregiver" | "patient";
 

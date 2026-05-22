@@ -167,9 +167,17 @@ async def rag_upload_pdf(
 
     config = get_ai_config()
 
-    # Read PDF
+    # Defence-in-depth: backend caps at 8 MB but the worker enforces its own
+    # ceiling in case it is ever exposed without the proxy in front.
+    MAX_BYTES = 10 * 1024 * 1024
     content = await file.read()
-    reader = PdfReader(io.BytesIO(content))
+    if len(content) > MAX_BYTES:
+        return {"ok": False, "error": "PDF exceeds 10 MB limit", "chunks": 0}
+
+    try:
+        reader = PdfReader(io.BytesIO(content))
+    except Exception as e:
+        return {"ok": False, "error": f"Invalid PDF: {e}", "chunks": 0}
 
     full_text = ""
     for page in reader.pages:
@@ -185,9 +193,10 @@ async def rag_upload_pdf(
 
     # Embed and store each chunk
     stored = 0
+    skipped = 0
     for i, chunk in enumerate(chunks):
         embedding = embed_text(chunk, config)
-        insert_rag_document_chunk(
+        chunk_id = insert_rag_document_chunk(
             chat_id=chat_id,
             patient_id=patient_id,
             filename=file.filename or "uploaded.pdf",
@@ -195,9 +204,17 @@ async def rag_upload_pdf(
             content=chunk,
             embedding=embedding,
         )
-        stored += 1
+        if chunk_id:
+            stored += 1
+        else:
+            skipped += 1
 
-    return {"ok": True, "filename": file.filename, "chunks": stored}
+    return {
+        "ok": stored > 0,
+        "filename": file.filename,
+        "chunks": stored,
+        "skipped": skipped,
+    }
 
 
 @app.post("/rag/chat")

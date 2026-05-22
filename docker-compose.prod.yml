@@ -1,0 +1,42 @@
+# Production overlay: adds the TLS-terminating nginx reverse proxy and
+# stops exposing backend / frontend / worker / db ports publicly.
+# Only nginx (80/443) is reachable from the host.
+#
+# Usage:
+#   ./nginx/dev-cert.sh                # local: generate self-signed certs
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build
+#
+# In real deployments, replace certs in ./nginx/certs/ with output from
+# Let's Encrypt and reload nginx after each renewal.
+#
+# Requires Docker Compose v2.24+ for the `!reset` tag.
+
+services:
+  # `!reset null` clears the `ports` mapping inherited from the base
+  # docker-compose.yml so these services stay on the docker network only.
+  backend:
+    ports: !reset null
+
+  frontend:
+    ports: !reset null
+
+  worker:
+    ports: !reset null
+
+  db:
+    ports: !reset null
+
+  nginx:
+    build: ./nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/certs:/etc/nginx/certs:ro
+      - ./nginx/certbot:/var/www/certbot
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+    restart: unless-stopped

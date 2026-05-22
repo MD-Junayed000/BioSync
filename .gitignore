@@ -10,3 +10,9 @@ coverage/
 __pycache__/
 *.pyc
 .vscode/
+
+# nginx certificates -- never commit private keys
+nginx/certs/*.pem
+nginx/certs/*.key
+nginx/certs/*.crt
+nginx/certbot/

@@ -1,9 +1,18 @@
 const express = require("express");
+const multer = require("multer");
 const { authMiddleware, requirePatientAccess } = require("../auth");
 const { withUser } = require("../db");
 const config = require("../config");
+const { fetchWithTimeout } = require("../lib/http");
 
 const router = express.Router();
+
+// In-memory parser for small PDFs (<= 8 MB). Larger files should be pushed
+// to S3-compatible storage in production; the worker can then pull them.
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+});
 
 const limitParam = (req, fallback) => {
   const value = parseInt(req.query.limit || "", 10);
@@ -170,15 +179,24 @@ router.post(
       return res.status(400).json({ error: "Missing message" });
     }
 
-    const response = await fetch(`${config.aiWorkerUrl}/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        patient_id: patientId,
-        message,
-        session_id: sessionId,
-      }),
-    });
+    let response;
+    try {
+      response = await fetchWithTimeout(
+        `${config.aiWorkerUrl}/chat`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            patient_id: patientId,
+            message,
+            session_id: sessionId,
+          }),
+        },
+        30000,
+      );
+    } catch (err) {
+      return res.status(504).json({ error: "AI worker timeout" });
+    }
 
     if (!response.ok) {
       return res.status(502).json({ error: "AI worker error" });
@@ -208,18 +226,26 @@ router.post(
   requirePatientAccess,
   async (req, res) => {
     const patientId = req.params.id;
-    const title = req.body.title || "New Chat";
-    const response = await fetch(`${config.aiWorkerUrl}/rag/new-chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        patient_id: patientId,
-        user_id: req.user.id,
-        title,
-      }),
-    });
-    if (!response.ok) return res.status(502).json({ error: "Worker error" });
-    return res.json(await response.json());
+    const title = (req.body.title || "New Chat").slice(0, 200);
+    try {
+      const response = await fetchWithTimeout(
+        `${config.aiWorkerUrl}/rag/new-chat`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            patient_id: patientId,
+            user_id: req.user.id,
+            title,
+          }),
+        },
+        10000,
+      );
+      if (!response.ok) return res.status(502).json({ error: "Worker error" });
+      return res.json(await response.json());
+    } catch (err) {
+      return res.status(504).json({ error: "Worker timeout" });
+    }
   },
 );
 
@@ -228,11 +254,17 @@ router.get(
   authMiddleware,
   requirePatientAccess,
   async (req, res) => {
-    const response = await fetch(
-      `${config.aiWorkerUrl}/rag/chats/${req.user.id}`,
-    );
-    if (!response.ok) return res.status(502).json({ error: "Worker error" });
-    return res.json(await response.json());
+    try {
+      const response = await fetchWithTimeout(
+        `${config.aiWorkerUrl}/rag/chats/${encodeURIComponent(req.user.id)}`,
+        {},
+        10000,
+      );
+      if (!response.ok) return res.status(502).json({ error: "Worker error" });
+      return res.json(await response.json());
+    } catch (err) {
+      return res.status(504).json({ error: "Worker timeout" });
+    }
   },
 );
 
@@ -241,11 +273,17 @@ router.get(
   authMiddleware,
   requirePatientAccess,
   async (req, res) => {
-    const response = await fetch(
-      `${config.aiWorkerUrl}/rag/messages/${req.params.chatId}`,
-    );
-    if (!response.ok) return res.status(502).json({ error: "Worker error" });
-    return res.json(await response.json());
+    try {
+      const response = await fetchWithTimeout(
+        `${config.aiWorkerUrl}/rag/messages/${encodeURIComponent(req.params.chatId)}`,
+        {},
+        10000,
+      );
+      if (!response.ok) return res.status(502).json({ error: "Worker error" });
+      return res.json(await response.json());
+    } catch (err) {
+      return res.status(504).json({ error: "Worker timeout" });
+    }
   },
 );
 
@@ -258,37 +296,74 @@ router.post(
     if (!chat_id || !message) {
       return res.status(400).json({ error: "chat_id and message required" });
     }
-    const response = await fetch(`${config.aiWorkerUrl}/rag/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id,
-        message,
-        user_id: req.user.id,
-      }),
-    });
-    if (!response.ok) return res.status(502).json({ error: "Worker error" });
-    return res.json(await response.json());
+    try {
+      const response = await fetchWithTimeout(
+        `${config.aiWorkerUrl}/rag/chat`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id,
+            message,
+            user_id: req.user.id,
+          }),
+        },
+        60000,
+      );
+      if (!response.ok) return res.status(502).json({ error: "Worker error" });
+      return res.json(await response.json());
+    } catch (err) {
+      return res.status(504).json({ error: "Worker timeout" });
+    }
   },
 );
 
+// PDF upload proxy: parse multipart in-memory, forward as a fresh
+// multipart request to the worker. Patient access is enforced by the
+// requirePatientAccess middleware before we ever touch the file.
 router.post(
   "/:id/rag/upload-pdf",
   authMiddleware,
   requirePatientAccess,
+  upload.single("file"),
   async (req, res) => {
-    // Forward the raw body to worker (multipart)
-    // For simplicity, re-construct the request
-    const { chat_id } = req.body;
-    if (!chat_id) {
-      return res.status(400).json({ error: "chat_id required in body" });
+    const patientId = req.params.id;
+    const chatId = req.body.chat_id;
+    if (!chatId) {
+      return res.status(400).json({ error: "chat_id is required" });
     }
-    // Note: For file uploads, the frontend should call the worker directly
-    // or we use a streaming proxy. For now, return the worker URL for direct upload.
-    return res.json({
-      upload_url: `${config.aiWorkerUrl}/rag/upload-pdf`,
-      note: "POST multipart/form-data with fields: chat_id, patient_id, file",
-    });
+    if (!req.file) {
+      return res.status(400).json({ error: "PDF file is required" });
+    }
+    if (req.file.mimetype !== "application/pdf") {
+      return res.status(400).json({ error: "Only application/pdf is accepted" });
+    }
+
+    const formData = new FormData();
+    formData.append("chat_id", chatId);
+    formData.append("patient_id", patientId);
+    formData.append(
+      "file",
+      new Blob([req.file.buffer], { type: req.file.mimetype }),
+      req.file.originalname,
+    );
+
+    try {
+      const response = await fetchWithTimeout(
+        `${config.aiWorkerUrl}/rag/upload-pdf`,
+        { method: "POST", body: formData },
+        120000, // PDF embedding can be slow on cold-start HF endpoints
+      );
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        return res
+          .status(502)
+          .json({ error: "Worker error", detail: text.slice(0, 200) });
+      }
+      return res.json(await response.json());
+    } catch (err) {
+      return res.status(504).json({ error: "Worker timeout" });
+    }
   },
 );
 
