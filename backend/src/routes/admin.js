@@ -8,6 +8,7 @@ const {
   auditLog,
 } = require("../auth");
 const { withService } = require("../db");
+const config = require("../config");
 
 const router = express.Router();
 
@@ -171,6 +172,109 @@ router.get("/audit-logs", async (req, res) => {
     return rows.rows;
   });
   return res.json({ items: result });
+});
+
+// --- Usage analytics (non-sensitive) ---
+router.get("/usage", async (_req, res) => {
+  const result = await withService(async (client) => {
+    const logins = await client.query(
+      `SELECT DATE(created_at) AS day, COUNT(*)::int AS count
+         FROM audit_logs WHERE action = 'auth.login'
+         GROUP BY day ORDER BY day DESC LIMIT 30`,
+    );
+    const registrations = await client.query(
+      `SELECT DATE(created_at) AS day, COUNT(*)::int AS count
+         FROM audit_logs WHERE action = 'auth.register'
+         GROUP BY day ORDER BY day DESC LIMIT 30`,
+    );
+    const activeUsers = await client.query(
+      `SELECT COUNT(DISTINCT user_id)::int AS count
+         FROM audit_logs WHERE action = 'auth.login'
+         AND created_at > now() - interval '24 hours'`,
+    );
+    const totalLogins = await client.query(
+      `SELECT COUNT(*)::int AS count FROM audit_logs WHERE action = 'auth.login'`,
+    );
+    const failedLogins = await client.query(
+      `SELECT COUNT(*)::int AS count FROM audit_logs WHERE action = 'auth.login_failed'`,
+    );
+    const roleBreakdown = await client.query(
+      `SELECT role, COUNT(*)::int AS count FROM users GROUP BY role ORDER BY count DESC`,
+    );
+
+    return {
+      loginsByDay: logins.rows,
+      registrationsByDay: registrations.rows,
+      activeUsersLast24h: activeUsers.rows[0].count,
+      totalLogins: totalLogins.rows[0].count,
+      failedLogins: failedLogins.rows[0].count,
+      roleBreakdown: roleBreakdown.rows,
+    };
+  });
+  return res.json(result);
+});
+
+// --- Database visualization ---
+router.get("/db-status", async (_req, res) => {
+  const result = await withService(async (client) => {
+    const tables = await client.query(
+      `SELECT
+         relname AS table_name,
+         n_live_tup::int AS row_count,
+         pg_size_pretty(pg_total_relation_size(relid)) AS total_size
+       FROM pg_stat_user_tables
+       ORDER BY n_live_tup DESC`,
+    );
+    const dbSize = await client.query(
+      `SELECT pg_size_pretty(pg_database_size(current_database())) AS size`,
+    );
+    const extensions = await client.query(
+      `SELECT extname, extversion FROM pg_extension ORDER BY extname`,
+    );
+
+    return {
+      database: {
+        name: "health",
+        size: dbSize.rows[0].size,
+      },
+      tables: tables.rows,
+      extensions: extensions.rows,
+    };
+  });
+  return res.json(result);
+});
+
+// --- AI Config (proxy to worker) ---
+router.get("/ai-config", async (_req, res) => {
+  try {
+    const response = await fetch(`${config.aiWorkerUrl}/rag/config`);
+    if (!response.ok) throw new Error("Worker error");
+    const data = await response.json();
+    return res.json(data);
+  } catch (err) {
+    return res.status(502).json({ error: "Failed to fetch AI config" });
+  }
+});
+
+router.post("/ai-config", async (req, res) => {
+  try {
+    const response = await fetch(`${config.aiWorkerUrl}/rag/config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req.body),
+    });
+    if (!response.ok) throw new Error("Worker error");
+    const data = await response.json();
+    auditLog({
+      userId: req.user.id,
+      action: "admin.ai_config_updated",
+      metadata: { keys: Object.keys(req.body) },
+      req,
+    });
+    return res.json(data);
+  } catch (err) {
+    return res.status(502).json({ error: "Failed to update AI config" });
+  }
 });
 
 module.exports = router;

@@ -32,6 +32,8 @@ def db_cursor():
         conn.close()
 
 
+# --- Original vitals/chat functions ---
+
 def get_latest_vitals(patient_id: str):
     with db_cursor() as cur:
         cur.execute(
@@ -118,3 +120,82 @@ def find_similar_messages(patient_id: str, embedding, limit: int = 3):
             return cur.fetchall()
     except Exception:
         return []
+
+
+# --- RAG Chat Architecture Functions ---
+
+def create_rag_chat(patient_id: str, user_id: str, title: str = "New Chat"):
+    with db_cursor() as cur:
+        cur.execute(
+            "INSERT INTO rag_chats (patient_id, user_id, title) VALUES (%s, %s, %s) RETURNING id, title, created_at",
+            (patient_id, user_id, title),
+        )
+        return cur.fetchone()
+
+
+def get_rag_chats(user_id: str):
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT id, patient_id, title, created_at FROM rag_chats WHERE user_id = %s ORDER BY created_at DESC LIMIT 50",
+            (user_id,),
+        )
+        return cur.fetchall()
+
+
+def insert_rag_message(chat_id: str, role: str, content: str):
+    with db_cursor() as cur:
+        cur.execute(
+            "INSERT INTO rag_chat_messages (chat_id, role, content) VALUES (%s, %s, %s) RETURNING id",
+            (chat_id, role, content),
+        )
+        return cur.fetchone()["id"]
+
+
+def get_rag_messages(chat_id: str, limit: int = 20):
+    """Get messages for a specific chat (isolated - no cross-chat access)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT role, content, created_at FROM rag_chat_messages WHERE chat_id = %s ORDER BY created_at ASC LIMIT %s",
+            (chat_id, limit),
+        )
+        return cur.fetchall()
+
+
+def insert_rag_document_chunk(chat_id: str, patient_id: str, filename: str, chunk_index: int, content: str, embedding):
+    with db_cursor() as cur:
+        cur.execute(
+            """INSERT INTO rag_documents (chat_id, patient_id, filename, chunk_index, content, embedding)
+               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+            (chat_id, patient_id, filename, chunk_index, content, embedding),
+        )
+        return cur.fetchone()["id"]
+
+
+def find_relevant_chunks(chat_id: str, embedding, limit: int = 5):
+    """Find relevant document chunks ONLY from this chat's documents (strict isolation)."""
+    if embedding is None:
+        return []
+    try:
+        with db_cursor() as cur:
+            cur.execute(
+                """SELECT content, filename, chunk_index
+                   FROM rag_documents
+                   WHERE chat_id = %s
+                   ORDER BY embedding <=> %s
+                   LIMIT %s""",
+                (chat_id, embedding, limit),
+            )
+            return cur.fetchall()
+    except Exception as e:
+        print(f"RAG search error: {e}")
+        return []
+
+
+def get_rag_chat_owner(chat_id: str):
+    """Verify chat ownership."""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT user_id, patient_id FROM rag_chats WHERE id = %s",
+            (chat_id,),
+        )
+        return cur.fetchone()

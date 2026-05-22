@@ -1,4 +1,5 @@
-from fastapi import FastAPI
+import io
+from fastapi import FastAPI, UploadFile, File, Form
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
@@ -11,8 +12,15 @@ from db import (
     get_recent_messages,
     save_embedding,
     find_similar_messages,
+    create_rag_chat,
+    get_rag_chats,
+    insert_rag_message,
+    get_rag_messages,
+    insert_rag_document_chunk,
+    find_relevant_chunks,
+    get_rag_chat_owner,
 )
-from ai import embed_text, chat_reply
+from ai import embed_text, chat_reply, get_ai_config
 
 load_dotenv()
 
@@ -27,6 +35,25 @@ class ChatRequest(BaseModel):
     patient_id: str
     message: str
     session_id: str | None = None
+
+
+class RagChatRequest(BaseModel):
+    chat_id: str
+    message: str
+    user_id: str
+
+
+class RagNewChatRequest(BaseModel):
+    patient_id: str
+    user_id: str
+    title: str = "New Chat"
+
+
+class ConfigUpdateRequest(BaseModel):
+    embedding_model: str | None = None
+    chat_model: str | None = None
+    hf_token: str | None = None
+    provider: str | None = None
 
 
 @app.get("/health")
@@ -65,12 +92,13 @@ def analyze(payload: AnalyzeRequest):
 
 @app.post("/chat")
 def chat(payload: ChatRequest):
+    config = get_ai_config()
     session_id = ensure_chat_session(payload.patient_id, payload.session_id)
     user_message_id = insert_chat_message(
         session_id, payload.patient_id, "user", payload.message
     )
 
-    user_embedding = embed_text(payload.message)
+    user_embedding = embed_text(payload.message, config)
     save_embedding(user_message_id, payload.patient_id, user_embedding)
 
     recent = get_recent_messages(payload.patient_id, 6)
@@ -90,16 +118,192 @@ def chat(payload: ChatRequest):
     if context_lines:
         system_prompt = f"{system_prompt}\n\n" + "\n".join(context_lines)
 
-    messages = [
-        {"role": r["role"], "content": r["content"]} for r in recent
-    ]
+    messages = [{"role": r["role"], "content": r["content"]} for r in recent]
 
-    reply = chat_reply(system_prompt, messages)
+    reply = chat_reply(system_prompt, messages, config)
 
     assistant_id = insert_chat_message(
         session_id, payload.patient_id, "assistant", reply
     )
-    assistant_embedding = embed_text(reply)
+    assistant_embedding = embed_text(reply, config)
     save_embedding(assistant_id, payload.patient_id, assistant_embedding)
 
     return {"reply": reply, "session_id": session_id}
+
+
+# =====================================================================
+# RAG Chat Endpoints (isolated per chat, PDF knowledge)
+# =====================================================================
+
+@app.post("/rag/new-chat")
+def rag_new_chat(payload: RagNewChatRequest):
+    """Create a new isolated chat session."""
+    result = create_rag_chat(payload.patient_id, payload.user_id, payload.title)
+    return {"chat_id": result["id"], "title": result["title"], "created_at": str(result["created_at"])}
+
+
+@app.get("/rag/chats/{user_id}")
+def rag_list_chats(user_id: str):
+    """List all chat sessions for a user."""
+    chats = get_rag_chats(user_id)
+    return {"items": [dict(c) for c in chats]}
+
+
+@app.get("/rag/messages/{chat_id}")
+def rag_get_messages(chat_id: str):
+    """Get messages for a specific chat (strictly isolated)."""
+    messages = get_rag_messages(chat_id, 50)
+    return {"items": [dict(m) for m in messages]}
+
+
+@app.post("/rag/upload-pdf")
+async def rag_upload_pdf(
+    chat_id: str = Form(...),
+    patient_id: str = Form(...),
+    file: UploadFile = File(...),
+):
+    """Upload a PDF, split into chunks, embed each chunk, store in rag_documents for this chat only."""
+    from pypdf import PdfReader
+
+    config = get_ai_config()
+
+    # Read PDF
+    content = await file.read()
+    reader = PdfReader(io.BytesIO(content))
+
+    full_text = ""
+    for page in reader.pages:
+        text = page.extract_text()
+        if text:
+            full_text += text + "\n"
+
+    if not full_text.strip():
+        return {"ok": False, "error": "Could not extract text from PDF", "chunks": 0}
+
+    # Split into chunks (~500 chars)
+    chunks = _split_text(full_text, chunk_size=500, overlap=50)
+
+    # Embed and store each chunk
+    stored = 0
+    for i, chunk in enumerate(chunks):
+        embedding = embed_text(chunk, config)
+        insert_rag_document_chunk(
+            chat_id=chat_id,
+            patient_id=patient_id,
+            filename=file.filename or "uploaded.pdf",
+            chunk_index=i,
+            content=chunk,
+            embedding=embedding,
+        )
+        stored += 1
+
+    return {"ok": True, "filename": file.filename, "chunks": stored}
+
+
+@app.post("/rag/chat")
+def rag_chat(payload: RagChatRequest):
+    """
+    RAG chat with strict isolation:
+    - Only retrieves documents from THIS chat_id
+    - Only uses message history from THIS chat_id
+    - A "New Chat" has zero access to previous chat histories
+    """
+    config = get_ai_config()
+
+    # Step 1: Save user message
+    insert_rag_message(payload.chat_id, "user", payload.message)
+
+    # Step 2: Embed the user query
+    query_embedding = embed_text(payload.message, config)
+
+    # Step 3: Find relevant chunks ONLY from this chat's documents
+    relevant_chunks = find_relevant_chunks(payload.chat_id, query_embedding, 5)
+
+    # Step 4: Get recent conversation memory ONLY from this chat
+    recent_messages = get_rag_messages(payload.chat_id, 10)
+
+    # Step 5: Build system prompt with PDF context
+    context_parts = []
+    if relevant_chunks:
+        context_parts.append("=== Relevant Document Context (from uploaded PDFs in this chat) ===")
+        for chunk in relevant_chunks:
+            context_parts.append(f"[{chunk['filename']} - chunk {chunk['chunk_index']}]: {chunk['content']}")
+        context_parts.append("=== End Context ===")
+
+    system_prompt = (
+        "You are a knowledgeable health assistant with access to medical documents. "
+        "Answer questions based on the provided document context when available. "
+        "If the context doesn't contain relevant information, say so clearly. "
+        "Do not make up information. Be concise and helpful."
+    )
+    if context_parts:
+        system_prompt += "\n\n" + "\n".join(context_parts)
+
+    # Step 6: Format messages for the LLM (only from this chat)
+    messages = [
+        {"role": m["role"], "content": m["content"]}
+        for m in recent_messages
+        if m["role"] in ("user", "assistant")
+    ]
+    # Ensure the latest user message is included
+    if not messages or messages[-1]["content"] != payload.message:
+        messages.append({"role": "user", "content": payload.message})
+
+    # Step 7: Get AI response
+    reply = chat_reply(system_prompt, messages, config)
+
+    # Step 8: Save assistant reply
+    insert_rag_message(payload.chat_id, "assistant", reply)
+
+    return {"reply": reply, "chat_id": payload.chat_id}
+
+
+@app.get("/rag/config")
+def rag_get_config():
+    """Get current AI configuration."""
+    config = get_ai_config()
+    # Mask token for security
+    if config.get("hf_token"):
+        token = config["hf_token"]
+        config["hf_token_masked"] = token[:8] + "..." + token[-4:] if len(token) > 12 else "***"
+    else:
+        config["hf_token_masked"] = ""
+    return config
+
+
+@app.post("/rag/config")
+def rag_update_config(payload: ConfigUpdateRequest):
+    """Update AI configuration (admin only - enforced by backend proxy)."""
+    from db import db_cursor
+
+    updates = {}
+    if payload.embedding_model is not None:
+        updates["embedding_model"] = payload.embedding_model
+    if payload.chat_model is not None:
+        updates["chat_model"] = payload.chat_model
+    if payload.hf_token is not None:
+        updates["hf_token"] = payload.hf_token
+    if payload.provider is not None:
+        updates["provider"] = payload.provider
+
+    with db_cursor() as cur:
+        for key, value in updates.items():
+            cur.execute(
+                "INSERT INTO ai_config (key, value, updated_at) VALUES (%s, %s, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+                (key, value),
+            )
+
+    return {"ok": True, "updated": list(updates.keys())}
+
+
+def _split_text(text: str, chunk_size: int = 500, overlap: int = 50) -> list[str]:
+    """Split text into overlapping chunks."""
+    chunks = []
+    start = 0
+    while start < len(text):
+        end = start + chunk_size
+        chunk = text[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+        start = end - overlap
+    return chunks
