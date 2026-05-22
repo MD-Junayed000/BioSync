@@ -7,7 +7,9 @@ should call it.
 ## Run
 
 ```
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate ##Linux/macOS
+.\.venv\Scripts\Activate.ps1 ##windows
 pip install -r requirements.txt
 cp .env.example .env
 uvicorn app:app --host 0.0.0.0 --port 5001

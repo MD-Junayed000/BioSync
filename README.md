@@ -322,8 +322,8 @@ npm run dev                # http://localhost:4000
 ```bash
 cd worker
 python -m venv .venv
-# Linux/Mac: source .venv/bin/activate
-# Windows:   .venv\Scripts\activate
+source .venv/bin/activate ##Linux/macOS
+.\.venv\Scripts\Activate.ps1 ##windows
 pip install -r requirements.txt
 cp .env.example .env       # edit: DB_HOST=localhost
 uvicorn app:app --host 0.0.0.0 --port 5001
