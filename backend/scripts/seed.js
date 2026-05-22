@@ -44,19 +44,41 @@ const run = async () => {
 
     if (force && existing.rows[0].c > 0) {
       console.log("--force: dropping existing data and re-seeding...");
-      await client.query("DELETE FROM chat_embeddings");
-      await client.query("DELETE FROM chat_messages");
-      await client.query("DELETE FROM chat_sessions");
-      await client.query("DELETE FROM ai_insights");
-      await client.query("DELETE FROM alerts");
-      await client.query("DELETE FROM vitals_derived");
-      await client.query("DELETE FROM vitals_raw");
-      await client.query("DELETE FROM devices");
-      await client.query("DELETE FROM patient_access");
-      await client.query("DELETE FROM users");
-      await client.query("DELETE FROM patients");
-      await client.query("DELETE FROM orgs");
-      await client.query("DELETE FROM audit_logs");
+
+      // Helper: delete only if the table exists (handles old DBs that were
+      // created before a migration added a table).
+      const safeDelete = async (table) => {
+        try {
+          await client.query(`DELETE FROM ${table}`);
+        } catch (err) {
+          if (err.code === "42P01") {
+            // table does not exist yet — that's fine, skip it.
+            console.log(`  skipping ${table} (table does not exist yet)`);
+          } else {
+            throw err;
+          }
+        }
+      };
+
+      // Delete in dependency order: children first, parents last.
+      // RAG tables (added in the second batch of migrations):
+      await safeDelete("rag_documents");
+      await safeDelete("rag_chat_messages");
+      await safeDelete("rag_chats");
+      // Original tables:
+      await safeDelete("chat_embeddings");
+      await safeDelete("chat_messages");
+      await safeDelete("chat_sessions");
+      await safeDelete("ai_insights");
+      await safeDelete("alerts");
+      await safeDelete("vitals_derived");
+      await safeDelete("vitals_raw");
+      await safeDelete("devices");
+      await safeDelete("patient_access");
+      await safeDelete("users");
+      await safeDelete("patients");
+      await safeDelete("orgs");
+      await safeDelete("audit_logs");
     }
 
     const org = await client.query(
