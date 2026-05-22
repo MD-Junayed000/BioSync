@@ -23,6 +23,11 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
+# Make sure the directories the runner stage copies always exist, even on
+# repos that haven't created a public/ folder yet. `mkdir -p` is a no-op
+# if the directory already exists.
+RUN mkdir -p public
+
 # NEXT_PUBLIC_* vars are inlined at build time. We default to the values used
 # when the app runs directly against the backend (dev / no nginx).
 # Override these ARGs in docker-compose or with --build-arg for production.
