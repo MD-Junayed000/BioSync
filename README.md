@@ -807,11 +807,4 @@ users → rag_chats → rag_chat_messages, rag_documents
 users → audit_logs
 ```
 
----
 
-## License & Attribution
-
-BSc Project by Md. Shahriar Kibria Jawwad (ID: 2008024)  
-Supervisor: Dr. Nursadul Mamun, Assistant Professor  
-Department of Electronics and Telecommunication Engineering  
-Chittagong University of Engineering & Technology (CUET)
