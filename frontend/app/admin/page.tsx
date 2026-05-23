@@ -34,7 +34,7 @@ export default function AdminPage() {
 }
 
 function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: string; signOut: () => void }) {
-  const [tab, setTab] = useState<"overview" | "users" | "db" | "usage" | "ai-config">("overview");
+  const [tab, setTab] = useState<"overview" | "users" | "db" | "usage" | "ai-config" | "caregivers">("overview");
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [patients, setPatients] = useState<PatientRow[]>([]);
@@ -42,10 +42,13 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [dbStatus, setDbStatus] = useState<DbStatus | null>(null);
   const [aiConfig, setAiConfig] = useState<Record<string, string>>({});
+  const [aiStatus, setAiStatus] = useState<Record<string, unknown> | null>(null);
+  const [aiTest, setAiTest] = useState<Record<string, unknown> | null>(null);
   const [aiEmbeddingModel, setAiEmbeddingModel] = useState("");
   const [aiChatModel, setAiChatModel] = useState("");
   const [aiHfToken, setAiHfToken] = useState("");
   const [aiProvider, setAiProvider] = useState("huggingface");
+  const [caregiverMappings, setCaregiverMappings] = useState<{ patient_id: string; display_name: string; caregiver_email: string; linked_at: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   // Create-user form
@@ -91,6 +94,27 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
       setAiChatModel(c.chat_model || "meta-llama/Llama-3.1-8B-Instruct");
       setAiProvider(c.provider || "huggingface");
     } catch (err) { setError((err as Error).message); }
+    try {
+      const s = await apiGet("/admin/ai-status", token);
+      setAiStatus(s);
+    } catch (_err) { /* worker may be down — non-fatal */ }
+  };
+
+  const testAi = async () => {
+    setAiTest({ pending: true });
+    try {
+      const r = await apiPost("/admin/ai-test", {}, token);
+      setAiTest(r);
+    } catch (err) {
+      setAiTest({ ok: false, error: (err as Error).message });
+    }
+  };
+
+  const loadCaregiverMappings = async () => {
+    try {
+      const r = await apiGet("/caregivers/admin/mappings", token);
+      setCaregiverMappings(r.items || []);
+    } catch (err) { setError((err as Error).message); }
   };
 
   const saveAiConfig = async () => {
@@ -111,6 +135,7 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
   useEffect(() => { if (tab === "usage") loadUsage(); }, [tab]);
   useEffect(() => { if (tab === "db") loadDb(); }, [tab]);
   useEffect(() => { if (tab === "ai-config") loadAiConfig(); }, [tab]);
+  useEffect(() => { if (tab === "caregivers") loadCaregiverMappings(); }, [tab]);
 
   const createUser = async (e: FormEvent) => {
     e.preventDefault();
@@ -132,9 +157,14 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
 
       {/* Tab bar */}
       <div style={{ display: "flex", gap: 8, marginBottom: 18, flexWrap: "wrap" }}>
-        {(["overview", "usage", "db", "users", "ai-config"] as const).map((t) => (
+        {(["overview", "usage", "db", "users", "ai-config", "caregivers"] as const).map((t) => (
           <button key={t} className={`button ${tab === t ? "" : "secondary"}`} onClick={() => setTab(t)}>
-            {t === "overview" ? "Overview" : t === "usage" ? "Usage Analytics" : t === "db" ? "Database" : t === "ai-config" ? "AI Config" : "User Mgmt"}
+            {t === "overview" ? "Overview"
+              : t === "usage" ? "Usage Analytics"
+              : t === "db" ? "Database"
+              : t === "ai-config" ? "AI Config"
+              : t === "caregivers" ? "Caregivers"
+              : "User Mgmt"}
           </button>
         ))}
       </div>
@@ -282,9 +312,12 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
               <select className="input" value={newRole} onChange={(e) => setNewRole(e.target.value)}>
                 <option value="admin">admin</option>
                 <option value="doctor">doctor</option>
-                <option value="caregiver">caregiver</option>
                 <option value="patient">patient</option>
               </select>
+              <p style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
+                Caregivers can no longer be created here — patients invite their
+                own caregivers from the patient dashboard.
+              </p>
               <label>Display name</label>
               <input className="input" value={newDisplayName} onChange={(e) => setNewDisplayName(e.target.value)} />
               <label>Password</label>
@@ -354,6 +387,50 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
           </div>
 
           <div className="card">
+            <h3>Live AI Status</h3>
+            {aiStatus ? (
+              <div className="list" style={{ fontSize: 13 }}>
+                <div>
+                  <strong>Active provider:</strong>{" "}
+                  <code style={{
+                    color: aiStatus.active_provider === "huggingface" ? "var(--accent)" :
+                           aiStatus.active_provider === "openai"      ? "var(--accent)" :
+                           "var(--danger)",
+                  }}>
+                    {String(aiStatus.active_provider)}
+                  </code>
+                </div>
+                <div><strong>Configured:</strong> {String(aiStatus.configured_provider)}</div>
+                <div><strong>HF token saved:</strong> {String(aiStatus.hf_token_present)} {aiStatus.hf_token_masked ? `(${aiStatus.hf_token_masked})` : ""}</div>
+                <div><strong>Embedding:</strong> <code>{String(aiStatus.embedding_model)}</code></div>
+                <div><strong>Chat model:</strong> <code>{String(aiStatus.chat_model)}</code></div>
+                <div style={{ fontSize: 11, color: "#666" }}>{String(aiStatus.reason)}</div>
+              </div>
+            ) : <p style={{ fontSize: 12 }}>No status yet — open the tab once after the worker boots.</p>}
+
+            <button className="button secondary" onClick={testAi} style={{ marginTop: 10 }}>
+              Test Connection
+            </button>
+            {aiTest && (
+              <div style={{ marginTop: 10, fontSize: 12 }}>
+                {aiTest.pending ? <span>Testing…</span> :
+                 aiTest.ok ? (
+                  <span style={{ color: "var(--accent)" }}>
+                    OK — model <code>{String(aiTest.model)}</code> replied:
+                    <br />“{String(aiTest.sample_reply)}”
+                  </span>
+                 ) : (
+                  <span style={{ color: "var(--danger)" }}>
+                    FAILED at <code>{String(aiTest.stage || "?")}</code>:{" "}
+                    {String(aiTest.error || "unknown error")}
+                  </span>
+                 )
+                }
+              </div>
+            )}
+          </div>
+
+          <div className="card">
             <h3>How It Works</h3>
             <div className="list" style={{ fontSize: 13 }}>
               <div><strong>1. PDF Upload:</strong> Patient uploads a PDF in a chat session. It gets split into ~500-char chunks.</div>
@@ -373,6 +450,36 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
               <div><code>rag_chat_messages</code> — Messages per chat (memory)</div>
               <div><code>rag_documents</code> — PDF chunks + vector embeddings per chat</div>
             </div>
+          </div>
+        </div>
+      )}
+      {/* CAREGIVER MAPPINGS TAB */}
+      {tab === "caregivers" && (
+        <div className="grid" style={{ marginBottom: 18 }}>
+          <div className="card" style={{ gridColumn: "span 3" }}>
+            <h3>Patient ↔ Caregiver Mappings</h3>
+            <p style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>
+              Caregivers can only be added through a <em>patient invite</em>. Admins
+              can audit existing links here but cannot mint caregiver accounts directly.
+            </p>
+            {caregiverMappings.length === 0 ? (
+              <p>No caregivers linked yet.</p>
+            ) : (
+              <table className="db-table">
+                <thead>
+                  <tr><th>Patient</th><th>Caregiver email</th><th>Linked at</th></tr>
+                </thead>
+                <tbody>
+                  {caregiverMappings.map((m) => (
+                    <tr key={`${m.patient_id}-${m.caregiver_user_id || m.caregiver_email}`}>
+                      <td>{m.display_name}</td>
+                      <td><code>{m.caregiver_email}</code></td>
+                      <td>{new Date(m.linked_at).toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       )}

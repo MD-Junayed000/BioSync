@@ -9,6 +9,26 @@ const rawWs = process.env.NEXT_PUBLIC_WS_URL;
 export const API_BASE = rawApi ?? "http://localhost:4000";
 export const WS_BASE = rawWs ?? "ws://localhost:4000";
 
+/**
+ * Build the WebSocket URL for the live vitals feed.
+ *
+ * Three modes:
+ *   - rawWs is set         -> use it verbatim (dev / direct-mode)
+ *   - rawWs is empty + browser -> derive wss://host/ws or ws://host/ws
+ *                                 (nginx prod mode; /ws is proxied to the
+ *                                 backend by docker-compose.prod.yml)
+ *   - server-side render   -> return "" (SSR never opens a socket)
+ */
+export const wsUrl = (token: string): string => {
+  const tokenQs = `?token=${encodeURIComponent(token)}`;
+  if (rawWs) return `${rawWs}/${tokenQs}`;
+  if (typeof window !== "undefined") {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}/ws${tokenQs}`;
+  }
+  return "";
+};
+
 export type Role = "admin" | "doctor" | "caregiver" | "patient";
 
 export type SessionUser = {

@@ -65,6 +65,9 @@ const run = async () => {
       await safeDelete("rag_documents");
       await safeDelete("rag_chat_messages");
       await safeDelete("rag_chats");
+      // Caregiver invites + notification prefs (added later):
+      await safeDelete("caregiver_invites");
+      await safeDelete("notification_prefs");
       // Original tables:
       await safeDelete("chat_embeddings");
       await safeDelete("chat_messages");

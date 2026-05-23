@@ -71,5 +71,31 @@ services:
       backend:
         condition: service_started
 
+  # pgAdmin: a web UI for inspecting Postgres at http://localhost:5050.
+  # Login with admin@local.test / admin (dev defaults). When you "Add New
+  # Server" in the UI, use:
+  #     Host name/address:  db
+  #     Port:               5432
+  #     Maintenance DB:     health
+  #     Username:           app
+  #     Password:           app
+  # The host name is `db` (the docker-compose service), not localhost,
+  # because pgAdmin is running on the same internal network as Postgres.
+  pgadmin:
+    image: dpage/pgadmin4:8
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@local.test
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_LISTEN_PORT: 80
+    ports:
+      - "5050:80"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+
 volumes:
   db_data:
+  pgadmin_data:

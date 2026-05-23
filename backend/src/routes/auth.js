@@ -9,6 +9,8 @@ const {
   authMiddleware,
   auditLog,
 } = require("../auth");
+const config = require("../config");
+const email = require("../lib/email");
 
 const router = express.Router();
 
@@ -83,6 +85,15 @@ router.post("/register", async (req, res) => {
       metadata: { role: user.role },
       req,
     });
+
+    // Fire-and-forget welcome email (stub mode in local dev).
+    const tpl = email.templates.welcome({
+      name: user.email.split("@")[0],
+      role: user.role,
+      loginUrl: `${config.appBaseUrl}/login`,
+    });
+    email.send({ to: user.email, ...tpl });
+
     return res.status(201).json({ token, user: toClientUser(user) });
   } catch (err) {
     if (err.code === "EMAIL_TAKEN") {
@@ -123,6 +134,16 @@ router.post("/login", async (req, res) => {
   }
 
   auditLog({ userId: user.id, action: "auth.login", req });
+
+  // Async login alert — silently no-ops in stub mode.
+  const tpl = email.templates.loginAlert({
+    name: user.email.split("@")[0],
+    ip: req.ip,
+    ua: req.headers["user-agent"] || "",
+    when: new Date().toISOString(),
+  });
+  email.send({ to: user.email, ...tpl });
+
   return res.json({ token: signToken(user), user: toClientUser(user) });
 });
 

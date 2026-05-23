@@ -20,7 +20,7 @@ from db import (
     find_relevant_chunks,
     get_rag_chat_owner,
 )
-from ai import embed_text, chat_reply, get_ai_config
+from ai import embed_text, chat_reply, get_ai_config, ai_status, hf_test_chat
 
 load_dotenv()
 
@@ -58,7 +58,15 @@ class ConfigUpdateRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "worker"}
+    # Include the AI status so admins can see WHY chat falls back to demo
+    # mode without having to read worker logs.
+    return {"ok": True, "service": "worker", "ai": ai_status()}
+
+
+@app.post("/ai/test")
+def ai_test():
+    """Round-trip the configured HF chat model to validate token + network."""
+    return hf_test_chat()
 
 
 @app.post("/analyze")
