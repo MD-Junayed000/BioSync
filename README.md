@@ -54,6 +54,14 @@ docker compose \
   -f docker-compose.prod.yml \
   up --build
 ```
+#### In Windows PowerShell
+```bash
+./nginx/dev-cert.sh                    # local self-signed cert (or mount real Let's Encrypt certs)
+docker compose `
+  -f docker-compose.yml `
+  -f docker-compose.prod.yml `
+  up --build
+```
 
 Now only nginx is reachable from the host (ports 80 + 443). Backend,
 frontend, worker, and db talk over the internal Docker network.
