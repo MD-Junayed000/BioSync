@@ -180,7 +180,7 @@ docker compose exec backend npm run smoke
 pgAdmin runs at **http://localhost:5050** in both dev and prod modes.
 
 ### Login Credentials
-- **Email:** `admin@local.test`
+- **Email:** `admin@admin.com`
 - **Password:** `admin`
 
 ### Connect to the Database
