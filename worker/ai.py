@@ -22,9 +22,100 @@ def get_ai_config():
             cur.execute("SELECT key, value FROM ai_config")
             for row in cur.fetchall():
                 config[row["key"]] = row["value"]
-    except Exception:
-        pass
+    except Exception as e:
+        # Surface missing-table errors so it is obvious when seed has not
+        # been run yet. Without this the chat falls silently into demo mode.
+        print(f"[ai.py] get_ai_config failed: {e}")
     return config
+
+
+def ai_status() -> dict:
+    """
+    Returns a non-secret snapshot of which provider would actually answer
+    a chat request right now. Used by /health and the admin UI to confirm
+    the HF token / model config is wired correctly without leaking secrets.
+    """
+    config = get_ai_config()
+    provider = config.get("provider") or "(unset)"
+    hf_token = config.get("hf_token") or ""
+    has_openai = bool(os.getenv("OPENAI_API_KEY"))
+
+    if provider == "huggingface" and hf_token:
+        active = "huggingface"
+        reason = "HF provider with token — calls router.huggingface.co"
+    elif has_openai:
+        active = "openai"
+        reason = "OPENAI_API_KEY env var set"
+    else:
+        active = "demo"
+        reason = (
+            "No HF token saved AND no OPENAI_API_KEY env var. "
+            "Open Admin → AI Config and save your HF token, then "
+            "click 'Test Connection'."
+        )
+
+    return {
+        "active_provider": active,
+        "configured_provider": provider,
+        "hf_token_present": bool(hf_token),
+        "hf_token_masked": (
+            (hf_token[:6] + "..." + hf_token[-4:]) if len(hf_token) > 12 else ""
+        ),
+        "embedding_model": config.get("embedding_model", "(unset)"),
+        "chat_model": config.get("chat_model", "(unset)"),
+        "openai_env_present": has_openai,
+        "reason": reason,
+    }
+
+
+def hf_test_chat(config: dict | None = None) -> dict:
+    """
+    Make a tiny round-trip to the HF chat endpoint to prove the token,
+    model and network all work. Returns a structured result instead of
+    raising — the admin UI shows it as a status panel.
+    """
+    if config is None:
+        config = get_ai_config()
+    if config.get("provider") != "huggingface" or not config.get("hf_token"):
+        return {
+            "ok": False,
+            "stage": "config",
+            "error": "Provider is not 'huggingface' or hf_token is empty.",
+        }
+
+    model = config.get("chat_model", "meta-llama/Llama-3.1-8B-Instruct")
+    token = config.get("hf_token", "")
+    url = "https://router.huggingface.co/v1/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "Reply with only the word: OK"}],
+        "max_tokens": 8,
+        "temperature": 0.0,
+    }
+    try:
+        resp = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=30,
+        )
+        if resp.status_code >= 400:
+            return {
+                "ok": False,
+                "stage": "http",
+                "status": resp.status_code,
+                "error": resp.text[:300],
+            }
+        data = resp.json()
+        content = (
+            data.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "")
+            .strip()
+        )
+        return {"ok": True, "model": model, "sample_reply": content[:100]}
+    except Exception as e:
+        return {"ok": False, "stage": "exception", "error": str(e)}
 
 
 def embed_text(text: str, config: dict = None):

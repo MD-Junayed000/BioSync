@@ -1,0 +1,3 @@
+# Reserved for static assets served at the site root (/favicon.ico,
+# /robots.txt, marketing images, etc.). Next.js requires this folder
+# to exist at build time when output:'standalone' is enabled.

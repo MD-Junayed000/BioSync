@@ -69,9 +69,13 @@ router.post("/users", async (req, res) => {
   const pwErr = validatePassword(password);
   if (pwErr) return res.status(400).json({ error: pwErr });
 
-  const allowed = new Set(["admin", "doctor", "caregiver", "patient"]);
+  // Caregivers must be invited by the patient — admins cannot mint them
+  // directly. This keeps the patient in control of who sees their data.
+  const allowed = new Set(["admin", "doctor", "patient"]);
   if (!allowed.has(role)) {
-    return res.status(400).json({ error: "Invalid role" });
+    return res
+      .status(400)
+      .json({ error: "Caregivers are added via patient invitation, not by admin." });
   }
 
   try {
@@ -258,6 +262,39 @@ router.get("/ai-config", async (_req, res) => {
     return res.json(data);
   } catch (err) {
     return res.status(502).json({ error: "Failed to fetch AI config" });
+  }
+});
+
+// Live AI provider status (which provider would actually answer a chat
+// request right now). Useful when the patient sees "demo mode".
+router.get("/ai-status", async (_req, res) => {
+  try {
+    const response = await fetchWithTimeout(
+      `${config.aiWorkerUrl}/health`,
+      {},
+      5000,
+    );
+    if (!response.ok) throw new Error("Worker error");
+    const data = await response.json();
+    return res.json(data.ai || data);
+  } catch (err) {
+    return res.status(502).json({ error: "Worker unreachable" });
+  }
+});
+
+// One-shot end-to-end test against the configured HF chat model. Returns
+// the small reply so the admin UI can confirm the token works.
+router.post("/ai-test", async (_req, res) => {
+  try {
+    const response = await fetchWithTimeout(
+      `${config.aiWorkerUrl}/ai/test`,
+      { method: "POST" },
+      45000,
+    );
+    const data = await response.json().catch(() => ({}));
+    return res.status(response.ok ? 200 : 502).json(data);
+  } catch (err) {
+    return res.status(504).json({ error: "Worker timeout" });
   }
 });
 

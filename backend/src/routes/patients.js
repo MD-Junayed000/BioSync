@@ -24,6 +24,12 @@ router.get(
   authMiddleware,
   requirePatientAccess,
   async (req, res) => {
+    // Caregivers must use the redacted /summary view. /detail is full PHI.
+    if (req.user.role === "caregiver") {
+      return res
+        .status(403)
+        .json({ error: "Caregivers cannot view raw vitals. Use /summary." });
+    }
     const patientId = req.params.id;
     const data = await withUser(req.user, async (client) => {
       const info = await client.query(
@@ -69,6 +75,47 @@ router.get(
   requirePatientAccess,
   async (req, res) => {
     const patientId = req.params.id;
+
+    // Caregivers receive a redacted summary: aggregate signals only, no
+    // raw vitals time series, no chat content, no insight model details.
+    if (req.user.role === "caregiver") {
+      const data = await withUser(req.user, async (client) => {
+        const patient = await client.query(
+          "SELECT id, display_name FROM patients WHERE id = $1",
+          [patientId],
+        );
+        const latest = await client.query(
+          `SELECT ts FROM vitals_derived
+            WHERE patient_id = $1 ORDER BY ts DESC LIMIT 1`,
+          [patientId],
+        );
+        const alertCounts = await client.query(
+          `SELECT severity, COUNT(*)::int AS n
+             FROM alerts
+            WHERE patient_id = $1 AND ts > now() - interval '24 hours'
+            GROUP BY severity`,
+          [patientId],
+        );
+        const recentHigh = await client.query(
+          `SELECT ts, message FROM alerts
+            WHERE patient_id = $1 AND severity = 'high'
+            ORDER BY ts DESC LIMIT 3`,
+          [patientId],
+        );
+        return {
+          patient: patient.rows[0] || null,
+          last_seen: latest.rows[0]?.ts || null,
+          // Status surfaces a single colour without revealing numeric vitals.
+          status: recentHigh.rowCount > 0 ? "needs_attention" : "stable",
+          alerts_24h: Object.fromEntries(
+            alertCounts.rows.map((r) => [r.severity, r.n]),
+          ),
+          recent_high_alerts: recentHigh.rows,
+        };
+      });
+      return res.json(data);
+    }
+
     const data = await withUser(req.user, async (client) => {
       const latestVitals = await client.query(
         "SELECT * FROM vitals_derived WHERE patient_id = $1 ORDER BY ts DESC LIMIT 1",

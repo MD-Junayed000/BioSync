@@ -127,6 +127,45 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS audit_logs_created_idx ON audit_logs(created_at DESC);
 
 -- ======================================================================
+-- Caregiver invites: a patient invites someone by email. The invitation
+-- holds a one-time token; on accept, a 'caregiver' user is created (or
+-- linked to an existing account) and a patient_access row is added.
+-- ======================================================================
+
+CREATE TABLE IF NOT EXISTS caregiver_invites (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  patient_id uuid REFERENCES patients(id) ON DELETE CASCADE NOT NULL,
+  invited_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  email text NOT NULL,
+  token_hash text NOT NULL,
+  status text NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'accepted', 'revoked', 'expired')),
+  display_name text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL DEFAULT (now() + interval '7 days'),
+  accepted_at timestamptz,
+  accepted_user_id uuid REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS caregiver_invites_patient_idx
+  ON caregiver_invites(patient_id, status);
+CREATE INDEX IF NOT EXISTS caregiver_invites_email_idx
+  ON caregiver_invites(lower(email));
+CREATE UNIQUE INDEX IF NOT EXISTS caregiver_invites_token_idx
+  ON caregiver_invites(token_hash);
+
+-- Notification preferences (per-user opt-in for the kinds of emails we
+-- can send). Stored separately so a patient can mute non-critical mail
+-- without losing critical alert delivery.
+CREATE TABLE IF NOT EXISTS notification_prefs (
+  user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  send_welcome boolean NOT NULL DEFAULT true,
+  send_login_alert boolean NOT NULL DEFAULT true,
+  send_critical_alert boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ======================================================================
 -- RAG Chat Architecture (isolated per chat session, PDF knowledge)
 -- ======================================================================
 

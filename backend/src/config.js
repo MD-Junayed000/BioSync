@@ -44,6 +44,27 @@ const config = {
     database: process.env.DB_NAME || "health",
   },
   demoDeviceKey: process.env.DEMO_DEVICE_KEY || "demo-device-key",
+
+  // --- SMTP / email ---
+  // When SMTP_HOST is empty we run in stub mode: emails are logged to stdout
+  // instead of being sent. Useful for local dev and CI.
+  smtp: {
+    host: process.env.SMTP_HOST || "",
+    port: parseInt(process.env.SMTP_PORT || "587", 10),
+    secure: (process.env.SMTP_SECURE || "false") === "true",
+    user: process.env.SMTP_USER || "",
+    pass: process.env.SMTP_PASS || "",
+    fromAddress:
+      process.env.SMTP_FROM || "Smart Health Monitor <no-reply@example.com>",
+  },
+  appBaseUrl: process.env.APP_BASE_URL || "http://localhost:3000",
+
+  // --- AI monitor (background scheduler) ---
+  aiMonitor: {
+    enabled: (process.env.AI_MONITOR_ENABLED || "true") === "true",
+    // Cron string: every 5 minutes by default.
+    cron: process.env.AI_MONITOR_CRON || "*/5 * * * *",
+  },
 };
 
 module.exports = config;

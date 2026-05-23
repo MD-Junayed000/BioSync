@@ -12,6 +12,8 @@ const ingestRoutes = require("./routes/ingest");
 const patientsRoutes = require("./routes/patients");
 const adminRoutes = require("./routes/admin");
 const clinicianRoutes = require("./routes/clinicians");
+const caregiverRoutes = require("./routes/caregivers");
+const aiMonitor = require("./lib/ai_monitor");
 
 const app = express();
 
@@ -73,6 +75,7 @@ app.use("/ingest", ingestRoutes);
 app.use("/patients", patientsRoutes);
 app.use("/admin", adminRoutes);
 app.use("/clinicians", clinicianRoutes);
+app.use("/caregivers", caregiverRoutes);
 
 // 404
 app.use((req, res) => {
@@ -97,6 +100,7 @@ app.locals.broadcastPatient = broadcastPatient;
 server.listen(config.port, () => {
   // eslint-disable-next-line no-console
   console.log(`Backend listening on ${config.port} (env=${config.env})`);
+  aiMonitor.start();
 });
 
 module.exports = app;
