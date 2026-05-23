@@ -238,6 +238,34 @@ def chat(payload: ChatRequest):
     recent = get_recent_messages(payload.patient_id, 6)
     similar = find_similar_messages(payload.patient_id, user_embedding, 3)
 
+    # Fetch patient vitals and info for context
+    vitals = get_latest_vitals(payload.patient_id)
+    patient_context = ""
+    if vitals:
+        patient_context = (
+            f"\n\nCurrent patient vitals:\n"
+            f"- Heart Rate: {vitals.get('heart_rate', 'N/A')} bpm\n"
+            f"- SpO2: {vitals.get('spo2', 'N/A')}%\n"
+            f"- Temperature: {vitals.get('temperature_c', 'N/A')}°C\n"
+            f"- Steps: {vitals.get('steps', 'N/A')}\n"
+            f"- Last reading: {vitals.get('ts', 'N/A')}\n"
+        )
+
+    # Fetch patient name
+    patient_name = "the patient"
+    try:
+        from db import db_cursor as _dbc
+        with _dbc() as cur:
+            cur.execute(
+                "SELECT p.display_name FROM patients p WHERE p.id = %s",
+                (payload.patient_id,),
+            )
+            row = cur.fetchone()
+            if row:
+                patient_name = row["display_name"]
+    except Exception:
+        pass
+
     context_lines = []
     if similar:
         context_lines.append("Relevant past conversations:")
@@ -245,9 +273,11 @@ def chat(payload: ChatRequest):
             context_lines.append(f"- {item['role']}: {item['content']}")
 
     system_prompt = (
-        "You are a supportive health assistant. "
-        "Use only the provided patient context. "
-        "Do not provide medical diagnosis."
+        f"You are a supportive health assistant for {patient_name}. "
+        f"You have access to their current vital signs and health data. "
+        f"Answer questions about their condition based on the data provided. "
+        f"Do not provide definitive medical diagnosis — suggest consulting a doctor for serious concerns."
+        f"{patient_context}"
     )
     if context_lines:
         system_prompt = f"{system_prompt}\n\n" + "\n".join(context_lines)
@@ -328,8 +358,17 @@ async def rag_upload_pdf(
     # Embed and store each chunk
     stored = 0
     skipped = 0
+    embed_errors = []
     for i, chunk in enumerate(chunks):
         embedding = embed_text(chunk, config)
+        if embedding is None:
+            skipped += 1
+            if skipped == 1:
+                embed_errors.append(
+                    "Embedding returned None. Check: 1) HF token is set in Admin→AI Config, "
+                    "2) Model is not loading (retry in 30s), 3) Network connectivity."
+                )
+            continue
         chunk_id = insert_rag_document_chunk(
             chat_id=chat_id,
             patient_id=patient_id,
@@ -343,12 +382,22 @@ async def rag_upload_pdf(
         else:
             skipped += 1
 
-    return {
+    result = {
         "ok": stored > 0,
         "filename": file.filename,
         "chunks": stored,
         "skipped": skipped,
+        "total_text_chunks": len(chunks),
     }
+    if embed_errors:
+        result["warning"] = embed_errors[0]
+    if stored == 0 and len(chunks) > 0:
+        result["error"] = (
+            "All chunks failed to embed. "
+            "Ensure the HuggingFace token is configured in Admin → AI Config "
+            "and the embedding model (BAAI/bge-large-en-v1.5) is accessible."
+        )
+    return result
 
 
 @app.post("/rag/chat")

@@ -86,13 +86,20 @@ router.post("/register", async (req, res) => {
       req,
     });
 
-    // Fire-and-forget welcome email (stub mode in local dev).
-    const tpl = emailService.templates.welcome({
-      name: user.email.split("@")[0],
-      role: user.role,
-      loginUrl: `${config.appBaseUrl}/login`,
-    });
-    emailService.send({ to: user.email, ...tpl });
+    // Send welcome email (awaited so errors are visible in logs).
+    try {
+      const tpl = emailService.templates.welcome({
+        name: user.email.split("@")[0],
+        role: user.role,
+        loginUrl: `${config.appBaseUrl}/login`,
+      });
+      const emailResult = await emailService.send({ to: user.email, ...tpl });
+      if (emailResult.error) {
+        console.warn("[register] welcome email failed:", emailResult.error);
+      }
+    } catch (emailErr) {
+      console.warn("[register] welcome email error:", emailErr.message);
+    }
 
     return res.status(201).json({ token, user: toClientUser(user) });
   } catch (err) {
@@ -136,13 +143,17 @@ router.post("/login", async (req, res) => {
   auditLog({ userId: user.id, action: "auth.login", req });
 
   // Async login alert — silently no-ops in stub mode.
-  const tpl = emailService.templates.loginAlert({
-    name: user.email.split("@")[0],
-    ip: req.ip,
-    ua: req.headers["user-agent"] || "",
-    when: new Date().toISOString(),
-  });
-  emailService.send({ to: user.email, ...tpl });
+  try {
+    const tpl = emailService.templates.loginAlert({
+      name: user.email.split("@")[0],
+      ip: req.ip,
+      ua: req.headers["user-agent"] || "",
+      when: new Date().toISOString(),
+    });
+    emailService.send({ to: user.email, ...tpl });
+  } catch (emailErr) {
+    console.warn("[login] alert email error:", emailErr.message);
+  }
 
   return res.json({ token: signToken(user), user: toClientUser(user) });
 });
