@@ -8,46 +8,47 @@ BSc Project — Department of ETE, CUET, Bangladesh.
 ## Architecture Overview
 
 ```mermaid
+---
+config:
+  layout: dagre
+---
 flowchart TB
-    subgraph Hardware["🔧 Hardware Layer"]
+ subgraph Hardware["🔧 Hardware Layer"]
         Ring["Ring Module\n(nRF52832)\nSpO2 | HR | Temp\nAccelerometer"]
         Wrist["Wrist Module\n(ESP32-S3)\nIMU | GNSS | Display\nBuzzer | Motor"]
-        Ring -->|BLE| Wrist
-    end
-
-    subgraph Edge["🌐 Edge / TLS Termination"]
-        Nginx["nginx\nHTTPS (443) | HTTP→HTTPS redirect\nWSS upgrade | Security headers\nRate-limit hints | Gzip"]
-    end
-
-    subgraph Application["⚙️ Application Layer"]
+  end
+ subgraph Edge["🌐 Edge / TLS Termination"]
+        Nginx["nginx\nHTTPS (443) | HTTP→HTTPS redirect\nWSS upgrade | Security headers"]
+  end
+ subgraph Application["Application Layer"]
         Backend["Express Backend\nJWT Auth | RBAC\nWebSocket Hub\nRate Limiting"]
-        Worker["FastAPI Worker\nAI Analysis | RAG Chat\nHealth Verdicts\nPDF Embedding"]
+        Worker["FastAPI Worker\nAI Analysis"]
         Frontend["Next.js 14\nApp Router | SSR\nRole-based Pages"]
-    end
-
-    subgraph Data["💾 Data Layer"]
-        PG["PostgreSQL 16\n+ pgvector\nRow-Level Security\n19 Tables"]
-        Redis["Redis 7\nVitals Cache (30s)\nAI Verdicts (5min)\nMetrics (30s)"]
-    end
-
-    subgraph External["☁️ External Services"]
-        HF["Hugging Face\nInference API\nLlama-3.1-8B\nBGE-large-en-v1.5"]
+  end
+ subgraph Data["Data Layer"]
+        PG["PostgreSQL 16\n+ pgvector\nRow-Level Security"]
+        Redis["Redis"]
+  end
+ subgraph External["☁️ External Services"]
+        HF["Hugging Face\nInference API"]
         SMTP["SMTP Provider\nGmail / SendGrid\nMailtrap (test)"]
-    end
+  end
+    Ring -- BLE --> Wrist
+    Wrist -- "HTTPS POST\n/api/ingest\n(x-device-key)" --> Nginx
+    Browser["Browser\n(Patient/Doctor/Admin)"] -- HTTPS REST\n+ WSS realtime --> Nginx
+    Nginx -- /api/* → strip prefix --> Backend
+    Nginx -- /ws → upgrade --> Backend
+    Nginx -- / → proxy --> Frontend
+    Backend <-- SQL + RLS context --> PG
+    Backend -- Internal HTTP\n/analyze * --> Worker
+    Worker -- Embedding + Chat\ncompletion --> HF
+    Backend -- Email notifications --> SMTP
+    Worker <-- SQL (service role) --> PG
+    Backend <-- GET/SET cache --> Redis
 
-    Wrist -->|"HTTPS POST\n/api/ingest\n(x-device-key)"| Nginx
-    Browser["Browser\n(Patient/Doctor/Admin)"] -->|"HTTPS REST\n+ WSS realtime"| Nginx
-
-    Nginx -->|"/api/* → strip prefix"| Backend
-    Nginx -->|"/ws → upgrade"| Backend
-    Nginx -->|"/ → proxy"| Frontend
-
-    Backend <-->|SQL + RLS context| PG
-    Backend <-->|GET/SET cache| Redis
-    Backend -->|"Internal HTTP\n/analyze /health-verdict\n/rag/*"| Worker
-    Worker <-->|SQL (service role)| PG
-    Worker -->|"Embedding + Chat\ncompletion"| HF
-    Backend -->|"Email notifications\nWelcome/Login/Alerts"| SMTP
+    style Edge fill:#C8E6C9
+    style Application fill:#FFE0B2
+    style Data fill:#cccccc
 ```
 
 ---
