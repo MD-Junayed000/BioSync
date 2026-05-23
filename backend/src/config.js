@@ -59,6 +59,14 @@ const config = {
   },
   appBaseUrl: process.env.APP_BASE_URL || "http://localhost:3000",
 
+  // --- Redis (caching layer) ---
+  redis: {
+    host: process.env.REDIS_HOST || "redis",
+    port: parseInt(process.env.REDIS_PORT || "6379", 10),
+    password: process.env.REDIS_PASSWORD || "",
+    db: parseInt(process.env.REDIS_DB || "0", 10),
+  },
+
   // --- AI monitor (background scheduler) ---
   aiMonitor: {
     enabled: (process.env.AI_MONITOR_ENABLED || "true") === "true",

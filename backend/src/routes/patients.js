@@ -4,6 +4,7 @@ const { authMiddleware, requirePatientAccess } = require("../auth");
 const { withUser } = require("../db");
 const config = require("../config");
 const { fetchWithTimeout } = require("../lib/http");
+const cache = require("../lib/cache");
 
 const router = express.Router();
 
@@ -260,6 +261,111 @@ router.post(
     }
 
     return res.json(payload);
+  },
+);
+
+// =====================================================================
+// AI Health Verdict: provides a current condition summary for the patient
+// =====================================================================
+
+router.get(
+  "/:id/health-verdict",
+  authMiddleware,
+  requirePatientAccess,
+  async (req, res) => {
+    const patientId = req.params.id;
+
+    // Check cache first
+    const cached = await cache.getAiVerdict(patientId);
+    if (cached) return res.json(cached);
+
+    // Get latest vitals and alerts
+    const data = await withUser(req.user, async (client) => {
+      const vitals = await client.query(
+        "SELECT * FROM vitals_derived WHERE patient_id = $1 ORDER BY ts DESC LIMIT 5",
+        [patientId],
+      );
+      const alerts = await client.query(
+        "SELECT * FROM alerts WHERE patient_id = $1 ORDER BY ts DESC LIMIT 5",
+        [patientId],
+      );
+      const patient = await client.query(
+        "SELECT display_name FROM patients WHERE id = $1",
+        [patientId],
+      );
+      return {
+        vitals: vitals.rows,
+        alerts: alerts.rows,
+        patientName: patient.rows[0]?.display_name || "Patient",
+      };
+    });
+
+    // Ask AI worker for a health verdict
+    let verdict = {
+      status: "unknown",
+      summary: "Unable to generate health verdict at this time.",
+      recommendations: [],
+      severity: "info",
+      timestamp: new Date().toISOString(),
+    };
+
+    try {
+      const response = await fetchWithTimeout(
+        `${config.aiWorkerUrl}/health-verdict`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            patient_id: patientId,
+            patient_name: data.patientName,
+            vitals: data.vitals,
+            alerts: data.alerts,
+          }),
+        },
+        15000,
+      );
+      if (response.ok) {
+        verdict = await response.json();
+      }
+    } catch (err) {
+      // Fallback: generate a basic verdict from vitals data
+      if (data.vitals.length > 0) {
+        const latest = data.vitals[0];
+        const issues = [];
+        if (latest.heart_rate && (latest.heart_rate < 50 || latest.heart_rate > 100)) {
+          issues.push(`Heart rate ${latest.heart_rate > 100 ? "elevated" : "low"} (${latest.heart_rate} bpm)`);
+        }
+        if (latest.spo2 && latest.spo2 < 94) {
+          issues.push(`SpO2 below normal (${latest.spo2}%)`);
+        }
+        if (latest.temperature_c && (latest.temperature_c > 37.8 || latest.temperature_c < 35.5)) {
+          issues.push(`Temperature ${latest.temperature_c > 37.8 ? "elevated" : "low"} (${Number(latest.temperature_c).toFixed(1)}°C)`);
+        }
+
+        const highAlerts = data.alerts.filter((a) => a.severity === "high");
+        verdict = {
+          status: highAlerts.length > 0 ? "critical" : issues.length > 0 ? "attention" : "stable",
+          summary: issues.length > 0
+            ? `${data.patientName} requires attention: ${issues.join("; ")}.`
+            : `${data.patientName} vitals are within normal range. All parameters stable.`,
+          recommendations: issues.length > 0
+            ? ["Monitor closely", "Consider consulting physician if symptoms persist"]
+            : ["Continue routine monitoring", "Maintain current activity level"],
+          severity: highAlerts.length > 0 ? "high" : issues.length > 0 ? "medium" : "info",
+          timestamp: new Date().toISOString(),
+          vitals_snapshot: {
+            heart_rate: latest.heart_rate,
+            spo2: latest.spo2,
+            temperature_c: latest.temperature_c,
+            steps: latest.steps,
+          },
+        };
+      }
+    }
+
+    // Cache the verdict
+    await cache.cacheAiVerdict(patientId, verdict);
+    return res.json(verdict);
   },
 );
 
