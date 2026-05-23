@@ -471,7 +471,7 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
                 </thead>
                 <tbody>
                   {caregiverMappings.map((m) => (
-                    <tr key={`${m.patient_id}-${m.caregiver_user_id || m.caregiver_email}`}>
+                    <tr key={`${m.patient_id}-${m.caregiver_email}`}>
                       <td>{m.display_name}</td>
                       <td><code>{m.caregiver_email}</code></td>
                       <td>{new Date(m.linked_at).toLocaleString()}</td>
