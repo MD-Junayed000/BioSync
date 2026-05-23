@@ -14,6 +14,7 @@ const adminRoutes = require("./routes/admin");
 const clinicianRoutes = require("./routes/clinicians");
 const caregiverRoutes = require("./routes/caregivers");
 const aiMonitor = require("./lib/ai_monitor");
+const cache = require("./lib/cache");
 
 const app = express();
 
@@ -67,7 +68,12 @@ app.use(generalLimiter);
 
 // --- Routes ---
 app.get("/health", (_req, res) => {
-  res.json({ ok: true, service: "backend", env: config.env });
+  res.json({
+    ok: true,
+    service: "backend",
+    env: config.env,
+    redis: cache.isConnected() ? "connected" : "disconnected",
+  });
 });
 
 app.use("/auth", authLimiter, authRoutes);
@@ -100,6 +106,7 @@ app.locals.broadcastPatient = broadcastPatient;
 server.listen(config.port, () => {
   // eslint-disable-next-line no-console
   console.log(`Backend listening on ${config.port} (env=${config.env})`);
+  cache.init();
   aiMonitor.start();
 });
 

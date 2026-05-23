@@ -56,6 +56,13 @@ class ConfigUpdateRequest(BaseModel):
     provider: str | None = None
 
 
+class HealthVerdictRequest(BaseModel):
+    patient_id: str
+    patient_name: str = "Patient"
+    vitals: list = []
+    alerts: list = []
+
+
 @app.get("/health")
 def health():
     # Include the AI status so admins can see WHY chat falls back to demo
@@ -96,6 +103,125 @@ def analyze(payload: AnalyzeRequest):
     insert_ai_insight(payload.patient_id, summary, "rule-based", ["snapshot"])
 
     return {"ok": True, "alerts": alerts}
+
+
+@app.post("/health-verdict")
+def health_verdict(payload: HealthVerdictRequest):
+    """
+    Generate a comprehensive AI health verdict for a patient based on
+    their current vitals and recent alerts. This provides a human-readable
+    summary of the patient's condition.
+    """
+    config = get_ai_config()
+
+    # Analyze vitals
+    issues = []
+    severity = "info"
+    status = "stable"
+
+    if payload.vitals:
+        latest = payload.vitals[0] if isinstance(payload.vitals[0], dict) else {}
+        hr = latest.get("heart_rate")
+        spo2 = latest.get("spo2")
+        temp = latest.get("temperature_c")
+        steps = latest.get("steps")
+
+        if hr:
+            if hr > 120:
+                issues.append(f"Tachycardia detected (HR: {hr} bpm)")
+                severity = "high"
+                status = "critical"
+            elif hr > 100:
+                issues.append(f"Elevated heart rate ({hr} bpm)")
+                severity = "medium"
+                status = "attention"
+            elif hr < 50:
+                issues.append(f"Bradycardia detected (HR: {hr} bpm)")
+                severity = "high"
+                status = "critical"
+            elif hr < 60:
+                issues.append(f"Low heart rate ({hr} bpm)")
+                severity = "medium" if severity != "high" else severity
+                status = "attention" if status != "critical" else status
+
+        if spo2:
+            if spo2 < 90:
+                issues.append(f"Critically low oxygen saturation ({spo2}%)")
+                severity = "high"
+                status = "critical"
+            elif spo2 < 94:
+                issues.append(f"Below-normal oxygen saturation ({spo2}%)")
+                severity = "medium" if severity != "high" else severity
+                status = "attention" if status != "critical" else status
+
+        if temp:
+            temp_f = float(temp)
+            if temp_f > 39.0:
+                issues.append(f"High fever detected ({temp_f:.1f}°C)")
+                severity = "high"
+                status = "critical"
+            elif temp_f > 37.8:
+                issues.append(f"Low-grade fever ({temp_f:.1f}°C)")
+                severity = "medium" if severity != "high" else severity
+                status = "attention" if status != "critical" else status
+            elif temp_f < 35.5:
+                issues.append(f"Hypothermia concern ({temp_f:.1f}°C)")
+                severity = "medium" if severity != "high" else severity
+                status = "attention" if status != "critical" else status
+
+    # Check recent high-severity alerts
+    high_alerts = [a for a in payload.alerts if isinstance(a, dict) and a.get("severity") == "high"]
+    if high_alerts:
+        severity = "high"
+        status = "critical"
+
+    # Generate recommendations
+    recommendations = []
+    if status == "critical":
+        recommendations = [
+            "Seek immediate medical attention",
+            "Contact your healthcare provider now",
+            "Avoid physical exertion until reviewed by a clinician",
+        ]
+    elif status == "attention":
+        recommendations = [
+            "Monitor symptoms closely over the next hour",
+            "Rest and stay hydrated",
+            "Contact your doctor if symptoms worsen",
+        ]
+    else:
+        recommendations = [
+            "Continue routine monitoring",
+            "Maintain regular activity and hydration",
+            "Next scheduled check-in as normal",
+        ]
+
+    # Build summary
+    if issues:
+        summary = f"{payload.patient_name}: {'; '.join(issues)}. Immediate attention recommended." if status == "critical" else f"{payload.patient_name}: {'; '.join(issues)}. Monitor closely."
+    else:
+        summary = f"{payload.patient_name}: All vital signs within normal parameters. No concerns detected at this time."
+
+    # Try to get a more detailed AI-generated summary if models are configured
+    try:
+        if config.get("hf_token") or config.get("provider") == "openai":
+            vitals_str = f"HR: {payload.vitals[0].get('heart_rate', 'N/A')}, SpO2: {payload.vitals[0].get('spo2', 'N/A')}%, Temp: {payload.vitals[0].get('temperature_c', 'N/A')}°C" if payload.vitals else "No recent data"
+            system = "You are a medical AI assistant. Give a brief 1-2 sentence health verdict based on the vitals. Be concise and factual. Do not diagnose."
+            msgs = [{"role": "user", "content": f"Patient: {payload.patient_name}. Current vitals: {vitals_str}. Issues detected: {'; '.join(issues) if issues else 'None'}. Give a brief health status summary."}]
+            ai_summary = chat_reply(system, msgs, config)
+            if ai_summary and len(ai_summary) > 10:
+                summary = ai_summary
+    except Exception:
+        pass  # Fallback to rule-based summary
+
+    return {
+        "status": status,
+        "summary": summary,
+        "recommendations": recommendations,
+        "severity": severity,
+        "timestamp": __import__("datetime").datetime.utcnow().isoformat() + "Z",
+        "vitals_snapshot": payload.vitals[0] if payload.vitals else None,
+    }
 
 
 @app.post("/chat")

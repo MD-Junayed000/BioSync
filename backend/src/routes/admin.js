@@ -10,6 +10,7 @@ const {
 const { withService } = require("../db");
 const config = require("../config");
 const { fetchWithTimeout } = require("../lib/http");
+const cache = require("../lib/cache");
 
 const router = express.Router();
 
@@ -17,6 +18,10 @@ const router = express.Router();
 router.use(authMiddleware, requireRole(["admin"]));
 
 router.get("/metrics", async (_req, res) => {
+  // Try cache first
+  const cached = await cache.getAdminMetrics();
+  if (cached) return res.json(cached);
+
   const result = await withService(async (client) => {
     const patients = await client.query("SELECT COUNT(*) FROM patients");
     const devices = await client.query("SELECT COUNT(*) FROM devices");
@@ -30,6 +35,8 @@ router.get("/metrics", async (_req, res) => {
       users: Number(users.rows[0].count),
     };
   });
+
+  await cache.cacheAdminMetrics(result);
   return res.json(result);
 });
 

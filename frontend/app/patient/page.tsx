@@ -29,6 +29,14 @@ type InviteRow = {
   created_at: string;
   expires_at: string;
 };
+type HealthVerdict = {
+  status: string;
+  summary: string;
+  recommendations: string[];
+  severity: string;
+  timestamp: string;
+  vitals_snapshot?: Record<string, unknown>;
+};
 
 // ----------------------- Page wrapper ---------------------------------------
 
@@ -56,8 +64,17 @@ function PatientDashboard({
   const [vitals, setVitals] = useState<Vital | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [insights, setInsights] = useState<InsightItem[]>([]);
+  const [healthVerdict, setHealthVerdict] = useState<HealthVerdict | null>(null);
   const [error, setError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+
+  // ---- Load AI health verdict -----------------------------------------------
+  useEffect(() => {
+    if (!patientId) return;
+    apiGet(`/patients/${patientId}/health-verdict`, token)
+      .then((r) => setHealthVerdict(r))
+      .catch(() => { /* non-fatal */ });
+  }, [patientId, token]);
 
   // ---- Live vitals via WebSocket -------------------------------------------
   useEffect(() => {
@@ -163,6 +180,37 @@ function PatientDashboard({
           </div>
         </div>
       </div>
+
+      {/* AI Health Verdict */}
+      {healthVerdict && (
+        <div className="card" style={{ marginBottom: 18 }}>
+          <h3>AI Health Verdict</h3>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+            <span style={{
+              fontSize: 18,
+              fontWeight: 700,
+              color: healthVerdict.severity === "high" ? "var(--danger)" :
+                     healthVerdict.severity === "medium" ? "var(--accent-2)" : "var(--accent)",
+            }}>
+              {healthVerdict.status?.toUpperCase()}
+            </span>
+            <span style={{ fontSize: 12, color: "#666" }}>
+              Updated: {new Date(healthVerdict.timestamp).toLocaleString()}
+            </span>
+          </div>
+          <p style={{ fontSize: 14, marginBottom: 12 }}>{healthVerdict.summary}</p>
+          {healthVerdict.recommendations && healthVerdict.recommendations.length > 0 && (
+            <div>
+              <strong style={{ fontSize: 13 }}>Recommendations:</strong>
+              <ul style={{ margin: "4px 0 0 16px", fontSize: 13 }}>
+                {healthVerdict.recommendations.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       <CaregiverInvitePanel patientId={patientId} token={token} />
 

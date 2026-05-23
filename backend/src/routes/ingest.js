@@ -2,6 +2,7 @@ const express = require("express");
 const { withService } = require("../db");
 const config = require("../config");
 const { fetchWithTimeout } = require("../lib/http");
+const cache = require("../lib/cache");
 
 const router = express.Router();
 
@@ -64,6 +65,12 @@ router.post("/", async (req, res) => {
         ...derived,
       },
     });
+  }
+
+  // Cache latest vitals in Redis for fast reads
+  if (derived) {
+    cache.cacheLatestVitals(device.patient_id, { ts: timestamp, ...derived });
+    cache.invalidatePatient(device.patient_id);
   }
 
   if (config.aiWorkerUrl) {

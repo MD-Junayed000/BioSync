@@ -1,6 +1,6 @@
 # Production overlay: adds the TLS-terminating nginx reverse proxy and
 # stops exposing backend / frontend / worker / db ports publicly.
-# Only nginx (80/443) is reachable from the host.
+# Only nginx (80/443) and pgAdmin (5050) are reachable from the host.
 #
 # Usage:
 #   ./nginx/dev-cert.sh                # local: generate self-signed certs
@@ -33,8 +33,12 @@ services:
   db:
     ports: !reset null
 
-  pgadmin:
+  redis:
     ports: !reset null
+
+  # pgAdmin remains accessible on port 5050 even in prod mode for DB inspection.
+  # In a real production deployment, restrict this via firewall rules or VPN.
+  # pgadmin port is NOT reset — intentionally kept accessible.
 
   nginx:
     build: ./nginx
@@ -48,5 +52,5 @@ services:
       backend:
         condition: service_healthy
       frontend:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
