@@ -482,12 +482,12 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
           <div className="card">
             <h3>How It Works</h3>
             <div className="list" style={{ fontSize: 13 }}>
-              <div><strong>1. PDF Upload:</strong> Patient uploads a PDF in a chat session. It gets split into ~500-char chunks.</div>
-              <div><strong>2. Embedding:</strong> Each chunk is sent to the embedding model API and stored as a vector in PostgreSQL (pgvector).</div>
-              <div><strong>3. Chat Query:</strong> When the user asks a question, it is embedded and matched against ONLY that chat&apos;s documents.</div>
-              <div><strong>4. Isolation:</strong> Each &quot;New Chat&quot; is completely isolated — no access to previous chat histories or documents.</div>
+              <div><strong>1. Embedding:</strong> Text is sent to the embedding model API and stored as a vector in PostgreSQL (pgvector).</div>
+              <div><strong>2. Chat Query:</strong> When the user asks a question, it is embedded and matched against ONLY that chat&apos;s documents.</div>
+              <div><strong>3. Isolation:</strong> Each &quot;New Chat&quot; is completely isolated — no access to previous chat histories or documents.</div>
+              <div><strong>4. Patient Context:</strong> The AI always has access to the patient&apos;s current vitals (HR, SpO2, temperature).</div>
               <div><strong>5. Memory:</strong> The last 10 messages from the current chat are sent as context for continuity.</div>
-              <div><strong>6. Response:</strong> The chat model receives the relevant PDF context + conversation history and generates a reply.</div>
+              <div><strong>6. Response:</strong> The chat model receives patient data + conversation history and generates a reply.</div>
             </div>
           </div>
 

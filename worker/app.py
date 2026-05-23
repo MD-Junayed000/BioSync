@@ -407,6 +407,7 @@ def rag_chat(payload: RagChatRequest):
     - Only retrieves documents from THIS chat_id
     - Only uses message history from THIS chat_id
     - A "New Chat" has zero access to previous chat histories
+    - BUT always includes patient vitals context (the AI knows the patient)
     """
     config = get_ai_config()
 
@@ -422,7 +423,34 @@ def rag_chat(payload: RagChatRequest):
     # Step 4: Get recent conversation memory ONLY from this chat
     recent_messages = get_rag_messages(payload.chat_id, 10)
 
-    # Step 5: Build system prompt with PDF context
+    # Step 4b: Get patient vitals context (always available regardless of PDF)
+    patient_context = ""
+    chat_owner = get_rag_chat_owner(payload.chat_id)
+    if chat_owner and chat_owner.get("patient_id"):
+        pid = chat_owner["patient_id"]
+        vitals = get_latest_vitals(pid)
+        patient_name = "the patient"
+        try:
+            from db import db_cursor as _dbc
+            with _dbc() as cur:
+                cur.execute("SELECT display_name FROM patients WHERE id = %s", (pid,))
+                row = cur.fetchone()
+                if row:
+                    patient_name = row["display_name"]
+        except Exception:
+            pass
+        if vitals:
+            patient_context = (
+                f"\n\n=== Current Patient Health Data ({patient_name}) ===\n"
+                f"Heart Rate: {vitals.get('heart_rate', 'N/A')} bpm\n"
+                f"SpO2: {vitals.get('spo2', 'N/A')}%\n"
+                f"Temperature: {vitals.get('temperature_c', 'N/A')}°C\n"
+                f"Steps: {vitals.get('steps', 'N/A')}\n"
+                f"Last reading: {vitals.get('ts', 'N/A')}\n"
+                f"=== End Patient Data ===\n"
+            )
+
+    # Step 5: Build system prompt with PDF context + patient vitals
     context_parts = []
     if relevant_chunks:
         context_parts.append("=== Relevant Document Context (from uploaded PDFs in this chat) ===")
@@ -431,13 +459,16 @@ def rag_chat(payload: RagChatRequest):
         context_parts.append("=== End Context ===")
 
     system_prompt = (
-        "You are a knowledgeable health assistant with access to medical documents. "
-        "Answer questions based on the provided document context when available. "
-        "If the context doesn't contain relevant information, say so clearly. "
+        "You are a knowledgeable health assistant. You have access to the patient's "
+        "current vital signs and any uploaded medical documents. "
+        "Answer questions about their health condition based on the data provided. "
+        "If asked about their condition, use the patient health data below. "
+        "If asked about uploaded documents, use the document context. "
         "Do not make up information. Be concise and helpful."
     )
+    system_prompt += patient_context
     if context_parts:
-        system_prompt += "\n\n" + "\n".join(context_parts)
+        system_prompt += "\n" + "\n".join(context_parts)
 
     # Step 6: Format messages for the LLM (only from this chat)
     messages = [
