@@ -31,7 +31,7 @@ const config = {
   jwtIssuer: process.env.JWT_ISSUER || "smart-health-monitor",
   jwtAudience: process.env.JWT_AUDIENCE || "smart-health-monitor-clients",
   jwtTtl: process.env.JWT_TTL || "8h",
-  corsOrigins: (process.env.CORS_ORIGINS || "http://localhost:3000")
+  corsOrigins: (process.env.CORS_ORIGINS || "http://localhost:3000,https://localhost")
     .split(",")
     .map((o) => o.trim())
     .filter(Boolean),
