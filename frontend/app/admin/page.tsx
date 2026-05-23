@@ -34,7 +34,7 @@ export default function AdminPage() {
 }
 
 function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: string; signOut: () => void }) {
-  const [tab, setTab] = useState<"overview" | "users" | "db" | "usage" | "ai-config" | "caregivers">("overview");
+  const [tab, setTab] = useState<"overview" | "users" | "db" | "usage" | "ai-config" | "caregivers" | "assign-doctor">("overview");
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [patients, setPatients] = useState<PatientRow[]>([]);
@@ -49,6 +49,9 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
   const [aiHfToken, setAiHfToken] = useState("");
   const [aiProvider, setAiProvider] = useState("huggingface");
   const [caregiverMappings, setCaregiverMappings] = useState<{ patient_id: string; display_name: string; caregiver_email: string; linked_at: string }[]>([]);
+  const [doctorAssignments, setDoctorAssignments] = useState<{ patient_id: string; patient_name: string; doctor_id: string; doctor_email: string; assigned_at: string }[]>([]);
+  const [assignDoctorEmail, setAssignDoctorEmail] = useState("");
+  const [assignPatientId, setAssignPatientId] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   // Create-user form
@@ -117,6 +120,34 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
     } catch (err) { setError((err as Error).message); }
   };
 
+  const loadDoctorAssignments = async () => {
+    try {
+      const r = await apiGet("/admin/doctor-assignments", token);
+      setDoctorAssignments(r.items || []);
+    } catch (err) { setError((err as Error).message); }
+  };
+
+  const assignDoctor = async () => {
+    if (!assignDoctorEmail || !assignPatientId) return;
+    setError(null);
+    try {
+      await apiPost("/admin/assign-doctor", {
+        doctorEmail: assignDoctorEmail.trim(),
+        patientId: assignPatientId,
+      }, token);
+      setAssignDoctorEmail("");
+      setAssignPatientId("");
+      await loadDoctorAssignments();
+    } catch (err) { setError((err as Error).message); }
+  };
+
+  const removeAssignment = async (doctorId: string, patientId: string) => {
+    try {
+      await apiPost("/admin/remove-doctor-assignment", { doctorId, patientId }, token);
+      await loadDoctorAssignments();
+    } catch (err) { setError((err as Error).message); }
+  };
+
   const saveAiConfig = async () => {
     setError(null);
     try {
@@ -136,6 +167,7 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
   useEffect(() => { if (tab === "db") loadDb(); }, [tab]);
   useEffect(() => { if (tab === "ai-config") loadAiConfig(); }, [tab]);
   useEffect(() => { if (tab === "caregivers") loadCaregiverMappings(); }, [tab]);
+  useEffect(() => { if (tab === "assign-doctor") loadDoctorAssignments(); }, [tab]);
 
   const createUser = async (e: FormEvent) => {
     e.preventDefault();
@@ -157,13 +189,14 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
 
       {/* Tab bar */}
       <div style={{ display: "flex", gap: 8, marginBottom: 18, flexWrap: "wrap" }}>
-        {(["overview", "usage", "db", "users", "ai-config", "caregivers"] as const).map((t) => (
+        {(["overview", "usage", "db", "users", "ai-config", "caregivers", "assign-doctor"] as const).map((t) => (
           <button key={t} className={`button ${tab === t ? "" : "secondary"}`} onClick={() => setTab(t)}>
             {t === "overview" ? "Overview"
               : t === "usage" ? "Usage Analytics"
               : t === "db" ? "Database"
               : t === "ai-config" ? "AI Config"
               : t === "caregivers" ? "Caregivers"
+              : t === "assign-doctor" ? "Assign Doctor"
               : "User Mgmt"}
           </button>
         ))}
@@ -272,6 +305,22 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
                 <div><strong>Extensions:</strong> {dbStatus.extensions.map(e => `${e.extname} v${e.extversion}`).join(", ")}</div>
               </div>
             ) : <p>Loading...</p>}
+            <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid #eee" }}>
+              <h4>Database Management</h4>
+              <a
+                href="http://localhost:5050"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="button"
+                style={{ display: "inline-block", marginTop: 8 }}
+              >
+                Open pgAdmin (GUI)
+              </a>
+              <p style={{ fontSize: 11, color: "#888", marginTop: 6 }}>
+                Login: admin@admin.com / admin<br />
+                Server: host=db, port=5432, db=health, user=app, pass=app
+              </p>
+            </div>
           </div>
 
           <div className="card" style={{ gridColumn: "span 2" }}>
@@ -433,12 +482,12 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
           <div className="card">
             <h3>How It Works</h3>
             <div className="list" style={{ fontSize: 13 }}>
-              <div><strong>1. PDF Upload:</strong> Patient uploads a PDF in a chat session. It gets split into ~500-char chunks.</div>
-              <div><strong>2. Embedding:</strong> Each chunk is sent to the embedding model API and stored as a vector in PostgreSQL (pgvector).</div>
-              <div><strong>3. Chat Query:</strong> When the user asks a question, it is embedded and matched against ONLY that chat&apos;s documents.</div>
-              <div><strong>4. Isolation:</strong> Each &quot;New Chat&quot; is completely isolated — no access to previous chat histories or documents.</div>
+              <div><strong>1. Embedding:</strong> Text is sent to the embedding model API and stored as a vector in PostgreSQL (pgvector).</div>
+              <div><strong>2. Chat Query:</strong> When the user asks a question, it is embedded and matched against ONLY that chat&apos;s documents.</div>
+              <div><strong>3. Isolation:</strong> Each &quot;New Chat&quot; is completely isolated — no access to previous chat histories or documents.</div>
+              <div><strong>4. Patient Context:</strong> The AI always has access to the patient&apos;s current vitals (HR, SpO2, temperature).</div>
               <div><strong>5. Memory:</strong> The last 10 messages from the current chat are sent as context for continuity.</div>
-              <div><strong>6. Response:</strong> The chat model receives the relevant PDF context + conversation history and generates a reply.</div>
+              <div><strong>6. Response:</strong> The chat model receives patient data + conversation history and generates a reply.</div>
             </div>
           </div>
 
@@ -475,6 +524,72 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
                       <td>{m.display_name}</td>
                       <td><code>{m.caregiver_email}</code></td>
                       <td>{new Date(m.linked_at).toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ASSIGN DOCTOR TAB */}
+      {tab === "assign-doctor" && (
+        <div className="grid" style={{ marginBottom: 18 }}>
+          <div className="card">
+            <h3>Assign Doctor to Patient</h3>
+            <p style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 12 }}>
+              Assign a doctor (must be created in User Mgmt first with role &quot;doctor&quot;)
+              to a patient. The doctor will only see assigned patients in their dashboard.
+              A single doctor can be assigned to multiple patients.
+            </p>
+            <label>Doctor Email</label>
+            <input
+              className="input"
+              type="email"
+              placeholder="doctor@example.com"
+              value={assignDoctorEmail}
+              onChange={(e) => setAssignDoctorEmail(e.target.value)}
+            />
+            <label>Patient</label>
+            <select className="input" value={assignPatientId} onChange={(e) => setAssignPatientId(e.target.value)}>
+              <option value="">-- Select Patient --</option>
+              {patients.map((p) => (
+                <option key={p.id} value={p.id}>{p.display_name} ({p.id.slice(0, 8)}...)</option>
+              ))}
+            </select>
+            <button
+              className="button"
+              style={{ marginTop: 10 }}
+              disabled={!assignDoctorEmail || !assignPatientId}
+              onClick={assignDoctor}
+            >
+              Assign Doctor
+            </button>
+          </div>
+
+          <div className="card" style={{ gridColumn: "span 2" }}>
+            <h3>Current Doctor ↔ Patient Assignments</h3>
+            {doctorAssignments.length === 0 ? (
+              <p>No doctor assignments yet. Use the form to assign a doctor to a patient.</p>
+            ) : (
+              <table className="db-table">
+                <thead>
+                  <tr><th>Doctor Email</th><th>Patient</th><th>Assigned</th><th>Action</th></tr>
+                </thead>
+                <tbody>
+                  {doctorAssignments.map((a) => (
+                    <tr key={`${a.doctor_id}-${a.patient_id}`}>
+                      <td><code>{a.doctor_email}</code></td>
+                      <td>{a.patient_name}</td>
+                      <td>{new Date(a.assigned_at).toLocaleDateString()}</td>
+                      <td>
+                        <button
+                          className="button secondary"
+                          style={{ padding: "2px 8px", fontSize: 11 }}
+                          onClick={() => removeAssignment(a.doctor_id, a.patient_id)}
+                        >Remove</button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

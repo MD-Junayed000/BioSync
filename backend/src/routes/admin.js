@@ -330,4 +330,109 @@ router.post("/ai-config", async (req, res) => {
   }
 });
 
+// --- Doctor Assignment ---
+
+router.get("/doctor-assignments", async (_req, res) => {
+  const result = await withService(async (client) => {
+    const rows = await client.query(
+      `SELECT pa.user_id AS doctor_id, u.email AS doctor_email,
+              pa.patient_id, p.display_name AS patient_name,
+              pa.created_at AS assigned_at
+         FROM patient_access pa
+         JOIN users u ON u.id = pa.user_id
+         JOIN patients p ON p.id = pa.patient_id
+        WHERE u.role = 'doctor'
+        ORDER BY u.email, p.display_name`,
+    );
+    return rows.rows;
+  });
+  return res.json({ items: result });
+});
+
+router.post("/assign-doctor", async (req, res) => {
+  const { doctorEmail, patientId } = req.body || {};
+  if (!doctorEmail || !patientId) {
+    return res.status(400).json({ error: "doctorEmail and patientId required" });
+  }
+
+  try {
+    await withService(async (client) => {
+      // Find doctor by email
+      const doctorRes = await client.query(
+        "SELECT id, role FROM users WHERE email = $1",
+        [doctorEmail.toLowerCase()],
+      );
+      if (doctorRes.rowCount === 0) {
+        const err = new Error("Doctor not found. Create the user first in User Mgmt.");
+        err.code = "NOT_FOUND";
+        throw err;
+      }
+      const doctor = doctorRes.rows[0];
+      if (doctor.role !== "doctor") {
+        const err = new Error(`User ${doctorEmail} has role '${doctor.role}', not 'doctor'.`);
+        err.code = "WRONG_ROLE";
+        throw err;
+      }
+
+      // Verify patient exists
+      const patientRes = await client.query(
+        "SELECT id FROM patients WHERE id = $1",
+        [patientId],
+      );
+      if (patientRes.rowCount === 0) {
+        const err = new Error("Patient not found.");
+        err.code = "NOT_FOUND";
+        throw err;
+      }
+
+      // Create or update patient_access
+      await client.query(
+        `INSERT INTO patient_access (user_id, patient_id, access_level)
+         VALUES ($1, $2, 'doctor')
+         ON CONFLICT (user_id, patient_id) DO UPDATE
+           SET access_level = 'doctor'`,
+        [doctor.id, patientId],
+      );
+    });
+
+    auditLog({
+      userId: req.user.id,
+      patientId,
+      action: "admin.doctor_assigned",
+      metadata: { doctorEmail },
+      req,
+    });
+    return res.json({ ok: true });
+  } catch (err) {
+    if (err.code === "NOT_FOUND" || err.code === "WRONG_ROLE") {
+      return res.status(400).json({ error: err.message });
+    }
+    console.error("assign-doctor error:", err);
+    return res.status(500).json({ error: "Failed to assign doctor" });
+  }
+});
+
+router.post("/remove-doctor-assignment", async (req, res) => {
+  const { doctorId, patientId } = req.body || {};
+  if (!doctorId || !patientId) {
+    return res.status(400).json({ error: "doctorId and patientId required" });
+  }
+
+  await withService(async (client) => {
+    await client.query(
+      "DELETE FROM patient_access WHERE user_id = $1 AND patient_id = $2",
+      [doctorId, patientId],
+    );
+  });
+
+  auditLog({
+    userId: req.user.id,
+    patientId,
+    action: "admin.doctor_removed",
+    metadata: { doctorId },
+    req,
+  });
+  return res.json({ ok: true });
+});
+
 module.exports = router;
