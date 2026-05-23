@@ -712,6 +712,103 @@ docker compose logs backend | grep "email stub"
 
 ---
 
+---
+
+## How to Verify Redis is Working
+
+### Method 1: Backend Health Check
+```bash
+curl http://localhost:4000/health
+```
+Expected output:
+```json
+{"ok":true,"service":"backend","env":"development","redis":"connected"}
+```
+If Redis is down, it shows `"redis":"disconnected"` — the app still works (graceful degradation).
+
+### Method 2: Redis CLI Inside Docker
+```bash
+# Connect to Redis CLI
+docker compose exec redis redis-cli
+
+# Inside redis-cli:
+PING
+# → PONG
+
+# Check what keys are cached
+KEYS *
+# → Lists all cached keys (e.g., "vitals:latest:xxxx", "admin:metrics")
+
+# Check a specific key
+GET admin:metrics
+# → JSON string of cached metrics
+
+# Check memory usage
+INFO memory
+# → Shows used_memory, maxmemory, etc.
+
+# Monitor real-time commands (watch cache hits/sets live)
+MONITOR
+# → Shows every Redis command as it happens (Ctrl+C to exit)
+```
+
+### Method 3: Check Backend Logs
+```bash
+docker compose logs backend | grep redis
+# → Should show: [redis] connected
+```
+
+### Method 4: Simulate Cache Flow
+```bash
+# 1. Send vitals (this caches in Redis)
+docker compose exec backend npm run demo:ingest
+
+# 2. Check Redis for cached vitals
+docker compose exec redis redis-cli KEYS "vitals:*"
+# → Should show vitals:latest:<patient-id>
+
+# 3. Check TTL (should be ~30 seconds)
+docker compose exec redis redis-cli TTL "vitals:latest:<patient-id>"
+# → Number of seconds remaining
+```
+
+---
+
+## PostgreSQL Tables Explained
+
+| Table | Purpose |
+|-------|---------|
+| `orgs` | Multi-tenant organizations — groups patients and users under one entity |
+| `patients` | Patient profiles with display name — the central entity for all health data |
+| `users` | All user accounts (admin, doctor, caregiver, patient) with hashed passwords and role |
+| `patient_access` | Access control matrix — links which users can see which patients' data |
+| `devices` | Registered wearable devices, each with a unique API key for data ingestion |
+| `vitals_raw` | Raw sensor payloads (JSONB) exactly as received from the wearable device |
+| `vitals_derived` | Parsed/computed vitals (HR, SpO2, temperature, motion, steps) for fast queries |
+| `alerts` | AI-generated or rule-based health alerts with severity levels (info/medium/high) |
+| `ai_insights` | AI-generated summaries and trend analyses of patient health over time |
+| `chat_sessions` | Legacy chat sessions between patients and the AI health assistant |
+| `chat_messages` | Individual messages within legacy chat sessions (user + assistant turns) |
+| `chat_embeddings` | Vector embeddings of chat messages for semantic similarity search |
+| `rag_chats` | Isolated RAG chat sessions — each is independent with its own PDF knowledge |
+| `rag_chat_messages` | Messages within a RAG chat session (provides conversation memory) |
+| `rag_documents` | PDF chunks with vector embeddings — scoped to a single chat session for isolation |
+| `ai_config` | Admin-configurable AI settings (embedding model, chat model, HF token, provider) |
+| `audit_logs` | Immutable audit trail of all auth events and admin actions with IP/user-agent |
+| `caregiver_invites` | Token-based invitation system for patients to invite caregivers (7-day expiry) |
+| `notification_prefs` | Per-user email notification preferences (opt-in/out for different alert types) |
+
+### Key Relationships
+```
+org → patients → devices → vitals_raw / vitals_derived
+org → users → patient_access → patients
+patients → alerts, ai_insights, caregiver_invites
+users → rag_chats → rag_chat_messages, rag_documents
+users → audit_logs
+```
+
+---
+
 ## License & Attribution
 
 BSc Project by Md. Shahriar Kibria Jawwad (ID: 2008024)  
