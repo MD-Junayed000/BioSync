@@ -488,32 +488,10 @@ function RagChatbot({ patientId, token }: { patientId: string; token: string }) 
               )}
 
               <div className="chatbot-input" style={{ flexDirection: "column", gap: 6 }}>
-                {/* PDF upload */}
-                <label
-                  className="button secondary"
-                  style={{
-                    width: "100%",
-                    cursor: activeChat && !uploading ? "pointer" : "not-allowed",
-                    opacity: !activeChat || uploading ? 0.5 : 1,
-                    fontSize: 12,
-                    padding: "6px 10px",
-                  }}
-                >
-                  {uploading ? "Uploading..." : "📎 Upload PDF (this chat only)"}
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="application/pdf"
-                    style={{ display: "none" }}
-                    disabled={!activeChat || uploading}
-                    onChange={onUpload}
-                  />
-                </label>
-
                 <div style={{ display: "flex", gap: 6, width: "100%" }}>
                   <input
                     className="input"
-                    placeholder={activeChat ? "Ask about your health or the uploaded PDF..." : "Create a chat first"}
+                    placeholder={activeChat ? "Ask about your health..." : "Create a chat first"}
                     value={draft}
                     disabled={!activeChat || busy}
                     onChange={(e) => setDraft(e.target.value)}
