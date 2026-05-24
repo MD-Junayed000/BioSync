@@ -52,7 +52,8 @@ const send = async ({ to, subject, html, text }) => {
     const info = await buildTransporter().sendMail(message);
     return { messageId: info.messageId };
   } catch (err) {
-    console.error("[email] send failed:", err.message);
+    // Log code + message so SMTP auth failures (EAUTH/535) are immediately visible.
+    console.error("[email] send failed:", err.code || "", err.message);
     return { error: err.message };
   }
 };

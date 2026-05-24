@@ -1,6 +1,6 @@
 "use client";
 
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Role,
@@ -18,6 +18,9 @@ type Props = {
 
 export default function RoleGuard({ allow, children }: Props) {
   const router = useRouter();
+  // Capture `allow` in a ref so the effect doesn't re-run when the parent
+  // re-renders and creates a new array reference with the same values.
+  const allowRef = useRef(allow);
   const [state, setState] = useState<
     | { kind: "loading" }
     | { kind: "ready"; user: SessionUser; token: string }
@@ -32,7 +35,7 @@ export default function RoleGuard({ allow, children }: Props) {
     }
     getMe(token)
       .then(({ user }) => {
-        if (!allow.includes(user.role)) {
+        if (!allowRef.current.includes(user.role)) {
           router.replace(homeForRole(user.role));
           setState({ kind: "redirect" });
           return;
@@ -44,7 +47,7 @@ export default function RoleGuard({ allow, children }: Props) {
         session.clear();
         router.replace("/login");
       });
-  }, [allow, router]);
+  }, [router]);
 
   if (state.kind !== "ready") {
     return (

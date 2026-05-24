@@ -7,7 +7,7 @@ const {
   validateEmail,
   auditLog,
 } = require("../auth");
-const { withService, ensureNotifPrefs } = require("../db");
+const { withService, ensureNotifPrefs, getNotifPref } = require("../db");
 const config = require("../config");
 const { fetchWithTimeout } = require("../lib/http");
 const cache = require("../lib/cache");
@@ -141,16 +141,19 @@ router.post("/users", async (req, res) => {
     // Create default notification preferences for the new user.
     await ensureNotifPrefs(created.id);
 
-    // Send welcome email (admin-created users also deserve a welcome).
+    // Send welcome email if the user hasn't opted out.
     try {
-      const tpl = emailService.templates.welcome({
-        name: (displayName || "").trim() || email.split("@")[0],
-        role: created.role,
-        loginUrl: `${config.appBaseUrl}/login`,
-      });
-      const emailResult = await emailService.send({ to: created.email, ...tpl });
-      if (emailResult.error) {
-        console.warn("[admin/users] welcome email failed:", emailResult.error);
+      const canSend = await getNotifPref(created.id, "send_welcome");
+      if (canSend) {
+        const tpl = emailService.templates.welcome({
+          name: (displayName || "").trim() || email.split("@")[0],
+          role: created.role,
+          loginUrl: `${config.appBaseUrl}/login`,
+        });
+        const emailResult = await emailService.send({ to: created.email, ...tpl });
+        if (emailResult.error) {
+          console.warn("[admin/users] welcome email failed:", emailResult.error);
+        }
       }
     } catch (emailErr) {
       console.warn("[admin/users] welcome email error:", emailErr.message);

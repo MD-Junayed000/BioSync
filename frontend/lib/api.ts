@@ -21,7 +21,7 @@ export const WS_BASE = rawWs ?? "ws://localhost:4000";
  */
 export const wsUrl = (token: string): string => {
   const tokenQs = `?token=${encodeURIComponent(token)}`;
-  if (rawWs) return `${rawWs}/${tokenQs}`;
+  if (rawWs) return `${rawWs}/ws${tokenQs}`;
   if (typeof window !== "undefined") {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${proto}//${window.location.host}/ws${tokenQs}`;

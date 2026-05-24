@@ -162,12 +162,12 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
     } catch (err) { setError((err as Error).message); }
   };
 
-  useEffect(() => { refresh(); }, [token]);
-  useEffect(() => { if (tab === "usage") loadUsage(); }, [tab]);
-  useEffect(() => { if (tab === "db") loadDb(); }, [tab]);
-  useEffect(() => { if (tab === "ai-config") loadAiConfig(); }, [tab]);
-  useEffect(() => { if (tab === "caregivers") loadCaregiverMappings(); }, [tab]);
-  useEffect(() => { if (tab === "assign-doctor") loadDoctorAssignments(); }, [tab]);
+  useEffect(() => { refresh(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tab === "usage") loadUsage(); }, [tab, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tab === "db") loadDb(); }, [tab, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tab === "ai-config") loadAiConfig(); }, [tab, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tab === "caregivers") loadCaregiverMappings(); }, [tab, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tab === "assign-doctor") loadDoctorAssignments(); }, [tab, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const createUser = async (e: FormEvent) => {
     e.preventDefault();
