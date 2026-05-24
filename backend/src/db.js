@@ -70,10 +70,37 @@ const withUser = (user, work) =>
 const withService = (work) =>
   withContext({ role: "service", userId: "", patientId: "", orgId: "" }, work);
 
+// Insert a notification_prefs row with all defaults for a new user.
+// Uses ON CONFLICT DO NOTHING so it is safe to call on existing users.
+const ensureNotifPrefs = (userId) =>
+  query(
+    `INSERT INTO notification_prefs (user_id)
+     VALUES ($1)
+     ON CONFLICT (user_id) DO NOTHING`,
+    [userId],
+  );
+
+// Return the boolean pref for a given user and preference key.
+// Defaults to true (send) when no row exists so pre-existing accounts
+// are unaffected until they explicitly opt out.
+const NOTIF_PREF_KEYS = ["send_welcome", "send_login_alert", "send_critical_alert"];
+const getNotifPref = async (userId, key) => {
+  if (!userId || !NOTIF_PREF_KEYS.includes(key)) return true;
+  const r = await query(
+    `SELECT send_welcome, send_login_alert, send_critical_alert
+       FROM notification_prefs WHERE user_id = $1`,
+    [userId],
+  );
+  if (!r.rows[0]) return true; // no row → default to send
+  return r.rows[0][key] ?? true;
+};
+
 module.exports = {
   pool,
   query,
   withContext,
   withUser,
   withService,
+  ensureNotifPrefs,
+  getNotifPref,
 };

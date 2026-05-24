@@ -14,7 +14,7 @@
 
 const cron = require("node-cron");
 const config = require("../config");
-const { withService } = require("../db");
+const { withService, getNotifPref } = require("../db");
 const { fetchWithTimeout } = require("./http");
 const email = require("./email");
 
@@ -89,26 +89,39 @@ const analyzeOne = async (patientId) => {
   if (!patient) return;
   recentlyEmailed.set(patientId, Date.now());
 
-  // 1. Email the patient (full detail).
+  // 1. Email the patient (full detail) — check their send_critical_alert pref.
   if (patientUser?.email) {
-    const tpl = email.templates.criticalAlert({
-      patientName: patient.display_name,
-      severity: "high",
-      alerts: high,
-      viewerKind: "patient",
-    });
-    email.send({ to: patientUser.email, ...tpl });
+    const canEmail = await getNotifPref(patientUser.user_id, "send_critical_alert");
+    if (canEmail) {
+      const tpl = email.templates.criticalAlert({
+        patientName: patient.display_name,
+        severity: "high",
+        alerts: high,
+        viewerKind: "patient",
+      });
+      const result = await email.send({ to: patientUser.email, ...tpl });
+      if (result.error) {
+        console.error(`[ai-monitor] patient alert email failed for ${patientId}: ${result.error}`);
+      }
+    }
   }
 
-  // 2. Email assigned caregivers (high-level).
+  // 2. Email assigned caregivers (high-level, no medical details).
   for (const c of caregivers) {
+    // eslint-disable-next-line no-await-in-loop
+    const canEmail = await getNotifPref(c.user_id, "send_critical_alert");
+    if (!canEmail) continue;
     const tpl = email.templates.criticalAlert({
       patientName: patient.display_name,
       severity: "high",
       alerts: high,
       viewerKind: "caregiver",
     });
-    email.send({ to: c.email, ...tpl });
+    // eslint-disable-next-line no-await-in-loop
+    const result = await email.send({ to: c.email, ...tpl });
+    if (result.error) {
+      console.error(`[ai-monitor] caregiver alert email failed (${c.email}): ${result.error}`);
+    }
   }
 };
 

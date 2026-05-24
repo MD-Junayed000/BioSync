@@ -1,5 +1,5 @@
 const express = require("express");
-const { query, withService } = require("../db");
+const { query, withService, ensureNotifPrefs, getNotifPref } = require("../db");
 const {
   signToken,
   hashPassword,
@@ -75,6 +75,12 @@ router.post("/register", async (req, res) => {
          RETURNING id, email, role, patient_id, org_id`,
         [email.toLowerCase(), passwordHash, patientId, orgId],
       );
+      // Create default notification preferences for the new user.
+      await client.query(
+        `INSERT INTO notification_prefs (user_id)
+         VALUES ($1) ON CONFLICT (user_id) DO NOTHING`,
+        [result.rows[0].id],
+      );
       return result.rows[0];
     });
 
@@ -86,16 +92,19 @@ router.post("/register", async (req, res) => {
       req,
     });
 
-    // Send welcome email (awaited so errors are visible in logs).
+    // Send welcome email if the user hasn't opted out.
     try {
-      const tpl = emailService.templates.welcome({
-        name: user.email.split("@")[0],
-        role: user.role,
-        loginUrl: `${config.appBaseUrl}/login`,
-      });
-      const emailResult = await emailService.send({ to: user.email, ...tpl });
-      if (emailResult.error) {
-        console.warn("[register] welcome email failed:", emailResult.error);
+      const canSend = await getNotifPref(user.id, "send_welcome");
+      if (canSend) {
+        const tpl = emailService.templates.welcome({
+          name: user.email.split("@")[0],
+          role: user.role,
+          loginUrl: `${config.appBaseUrl}/login`,
+        });
+        const emailResult = await emailService.send({ to: user.email, ...tpl });
+        if (emailResult.error) {
+          console.warn("[register] welcome email failed:", emailResult.error);
+        }
       }
     } catch (emailErr) {
       console.warn("[register] welcome email error:", emailErr.message);
@@ -142,18 +151,27 @@ router.post("/login", async (req, res) => {
 
   auditLog({ userId: user.id, action: "auth.login", req });
 
-  // Async login alert — silently no-ops in stub mode.
-  try {
-    const tpl = emailService.templates.loginAlert({
-      name: user.email.split("@")[0],
-      ip: req.ip,
-      ua: req.headers["user-agent"] || "",
-      when: new Date().toISOString(),
-    });
-    emailService.send({ to: user.email, ...tpl });
-  } catch (emailErr) {
-    console.warn("[login] alert email error:", emailErr.message);
-  }
+  // Fire-and-forget login alert — does not block the response.
+  // getNotifPref defaults to true when no prefs row exists (pre-existing accounts).
+  getNotifPref(user.id, "send_login_alert")
+    .then((canSend) => {
+      if (!canSend) return;
+      return emailService.send({
+        to: user.email,
+        ...emailService.templates.loginAlert({
+          name: user.email.split("@")[0],
+          ip: req.ip,
+          ua: req.headers["user-agent"] || "",
+          when: new Date().toISOString(),
+        }),
+      });
+    })
+    .then((result) => {
+      if (result?.error) {
+        console.warn("[login] alert email failed:", result.error);
+      }
+    })
+    .catch((err) => console.warn("[login] alert email error:", err.message));
 
   return res.json({ token: signToken(user), user: toClientUser(user) });
 });
