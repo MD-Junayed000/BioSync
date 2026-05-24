@@ -113,6 +113,12 @@ export default function RegisterPage() {
             </ul>
           )}
 
+          {confirm.length > 0 && password !== confirm && (
+            <p className="error" style={{ marginTop: 4 }}>
+              Passwords do not match
+            </p>
+          )}
+
           {error && <p className="error">{error}</p>}
 
           <button className="button" type="submit" disabled={!canSubmit}>

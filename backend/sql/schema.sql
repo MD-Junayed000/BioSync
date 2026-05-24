@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS ai_config (
 INSERT INTO ai_config (key, value) VALUES
   ('embedding_model', 'BAAI/bge-large-en-v1.5'),
   ('chat_model', 'meta-llama/Llama-3.1-8B-Instruct'),
-  ('hf_token', ''),
+  ('hf_token', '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'),
   ('provider', 'huggingface')
 ON CONFLICT (key) DO NOTHING;
 
