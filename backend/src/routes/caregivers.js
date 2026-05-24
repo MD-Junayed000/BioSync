@@ -35,7 +35,7 @@ const {
   signToken,
   auditLog,
 } = require("../auth");
-const { withService } = require("../db");
+const { withService, ensureNotifPrefs } = require("../db");
 const config = require("../config");
 const email = require("../lib/email");
 
@@ -112,7 +112,10 @@ router.post("/invite", authMiddleware, async (req, res) => {
     acceptUrl,
     expiresAt: new Date(invite.expiresAt).toISOString(),
   });
-  email.send({ to: inviteEmail, ...tpl });
+  const inviteEmailResult = await email.send({ to: inviteEmail, ...tpl });
+  if (inviteEmailResult.error) {
+    console.warn("[caregivers/invite] invite email failed:", inviteEmailResult.error);
+  }
 
   auditLog({
     userId: req.user.id,
@@ -155,6 +158,7 @@ router.post("/accept", async (req, res) => {
 
       // Find or create the caregiver user.
       let user;
+      let isNewUser = false;
       const existing = await client.query(
         "SELECT id, email, role, org_id, patient_id FROM users WHERE email = $1",
         [invite.email],
@@ -183,6 +187,13 @@ router.post("/accept", async (req, res) => {
           [invite.email, hash, orgId],
         );
         user = created.rows[0];
+        isNewUser = true;
+        // Create default notification preferences for the new caregiver.
+        await client.query(
+          `INSERT INTO notification_prefs (user_id)
+           VALUES ($1) ON CONFLICT (user_id) DO NOTHING`,
+          [user.id],
+        );
       }
 
       // Link via patient_access (idempotent).
@@ -202,23 +213,40 @@ router.post("/accept", async (req, res) => {
         [user.id, invite.id],
       );
 
-      return user;
+      return { user, isNewUser };
     });
 
     auditLog({
-      userId: result.id,
+      userId: result.user.id,
       action: "caregiver.invite_accepted",
       req,
     });
 
+    // Send welcome email to newly created caregiver accounts.
+    if (result.isNewUser) {
+      try {
+        const tpl = email.templates.welcome({
+          name: result.user.email.split("@")[0],
+          role: result.user.role,
+          loginUrl: `${config.appBaseUrl}/login`,
+        });
+        const emailResult = await email.send({ to: result.user.email, ...tpl });
+        if (emailResult.error) {
+          console.warn("[caregivers/accept] welcome email failed:", emailResult.error);
+        }
+      } catch (emailErr) {
+        console.warn("[caregivers/accept] welcome email error:", emailErr.message);
+      }
+    }
+
     return res.json({
-      token: signToken(result),
+      token: signToken(result.user),
       user: {
-        id: result.id,
-        email: result.email,
-        role: result.role,
-        orgId: result.org_id || null,
-        patientId: result.patient_id || null,
+        id: result.user.id,
+        email: result.user.email,
+        role: result.user.role,
+        orgId: result.user.org_id || null,
+        patientId: result.user.patient_id || null,
       },
     });
   } catch (err) {

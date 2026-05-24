@@ -105,14 +105,19 @@ const caregiverInvite = ({ patientName, inviterName, acceptUrl, expiresAt }) => 
 });
 
 const criticalAlert = ({ patientName, severity, alerts, viewerKind }) => {
-  const items = (alerts || [])
-    .map((a) => `<li><strong>${a.severity?.toUpperCase()}</strong> &mdash; ${a.message}</li>`)
-    .join("");
-  const surface =
-    viewerKind === "caregiver"
-      ? `<p>You are receiving this because you are a registered caregiver for ${patientName}.
-         For privacy, this email contains only a high-level severity. Open the dashboard for context.</p>`
-      : `<p>This is a critical health alert for your account.</p>`;
+  // Caregivers see only severity + count — no medical details (privacy).
+  // Patients see the full alert list.
+  const isCaregiver = viewerKind === "caregiver";
+  const alertCount = (alerts || []).length;
+  const items = isCaregiver
+    ? `<li><strong>${severity?.toUpperCase() || "HIGH"}</strong> &mdash; ${alertCount} alert${alertCount !== 1 ? "s" : ""} detected. Open the dashboard for details.</li>`
+    : (alerts || [])
+        .map((a) => `<li><strong>${a.severity?.toUpperCase()}</strong> &mdash; ${a.message}</li>`)
+        .join("");
+  const surface = isCaregiver
+    ? `<p>You are receiving this because you are a registered caregiver for <strong>${patientName}</strong>.
+       For privacy, full medical details are only visible on the dashboard.</p>`
+    : `<p>This is a critical health alert for your account.</p>`;
   return {
     subject: `[${severity?.toUpperCase() || "HIGH"}] Critical health alert for ${patientName || "patient"}`,
     html: wrap(

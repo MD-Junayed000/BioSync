@@ -7,10 +7,11 @@ const {
   validateEmail,
   auditLog,
 } = require("../auth");
-const { withService } = require("../db");
+const { withService, ensureNotifPrefs } = require("../db");
 const config = require("../config");
 const { fetchWithTimeout } = require("../lib/http");
 const cache = require("../lib/cache");
+const emailService = require("../lib/email");
 
 const router = express.Router();
 
@@ -136,6 +137,25 @@ router.post("/users", async (req, res) => {
       metadata: { newUserId: created.id, role: created.role },
       req,
     });
+
+    // Create default notification preferences for the new user.
+    await ensureNotifPrefs(created.id);
+
+    // Send welcome email (admin-created users also deserve a welcome).
+    try {
+      const tpl = emailService.templates.welcome({
+        name: (displayName || "").trim() || email.split("@")[0],
+        role: created.role,
+        loginUrl: `${config.appBaseUrl}/login`,
+      });
+      const emailResult = await emailService.send({ to: created.email, ...tpl });
+      if (emailResult.error) {
+        console.warn("[admin/users] welcome email failed:", emailResult.error);
+      }
+    } catch (emailErr) {
+      console.warn("[admin/users] welcome email error:", emailErr.message);
+    }
+
     return res.status(201).json({ user: created });
   } catch (err) {
     if (err.code === "23505") {
