@@ -247,6 +247,26 @@ BEGIN
   END LOOP;
 END $$;
 
+-- ======================================================================
+-- Customer Support Messages: patients send help requests to admin.
+-- ======================================================================
+
+CREATE TABLE IF NOT EXISTS support_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  patient_id uuid REFERENCES patients(id) ON DELETE CASCADE NOT NULL,
+  user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  subject text NOT NULL,
+  message text NOT NULL,
+  status text NOT NULL DEFAULT 'open'
+    CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
+  admin_reply text,
+  replied_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS support_messages_patient_idx ON support_messages(patient_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS support_messages_status_idx ON support_messages(status, created_at DESC);
+
 -- Row-level security (RLS) for patient-scoped data.
 -- Bypass roles: 'service' (workers/seed scripts) and 'admin' (system owner).
 ALTER TABLE patients ENABLE ROW LEVEL SECURITY;
@@ -258,6 +278,7 @@ ALTER TABLE ai_insights ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_embeddings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_messages ENABLE ROW LEVEL SECURITY;
 
 DO $$
 DECLARE
@@ -267,7 +288,7 @@ BEGIN
   FOREACH t IN ARRAY ARRAY[
     'patients', 'devices', 'vitals_raw', 'vitals_derived',
     'alerts', 'ai_insights', 'chat_sessions', 'chat_messages',
-    'chat_embeddings'
+    'chat_embeddings', 'support_messages'
   ] LOOP
     -- Drop any pre-existing policy so this script is idempotent and the
     -- admin/service bypass takes effect on re-runs.

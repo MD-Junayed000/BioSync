@@ -520,4 +520,66 @@ router.post(
   },
 );
 
+// =====================================================================
+// Customer Support Messages
+// =====================================================================
+
+// Submit a new support message
+router.post(
+  "/:id/support",
+  authMiddleware,
+  requirePatientAccess,
+  async (req, res) => {
+    const patientId = req.params.id;
+    const { subject, message } = req.body || {};
+
+    if (!subject || !subject.trim()) {
+      return res.status(400).json({ error: "Subject is required" });
+    }
+    if (!message || !message.trim()) {
+      return res.status(400).json({ error: "Message is required" });
+    }
+    if (subject.length > 200) {
+      return res.status(400).json({ error: "Subject must be under 200 characters" });
+    }
+    if (message.length > 5000) {
+      return res.status(400).json({ error: "Message must be under 5000 characters" });
+    }
+
+    const result = await withUser(req.user, async (client) => {
+      const row = await client.query(
+        `INSERT INTO support_messages (patient_id, user_id, subject, message)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, patient_id, user_id, subject, message, status, created_at`,
+        [patientId, req.user.id, subject.trim(), message.trim()],
+      );
+      return row.rows[0];
+    });
+
+    return res.status(201).json({ ticket: result });
+  },
+);
+
+// Get patient's own support messages
+router.get(
+  "/:id/support",
+  authMiddleware,
+  requirePatientAccess,
+  async (req, res) => {
+    const patientId = req.params.id;
+    const limit = limitParam(req, 50);
+    const result = await withUser(req.user, async (client) =>
+      client.query(
+        `SELECT id, subject, message, status, admin_reply, replied_at, created_at
+           FROM support_messages
+          WHERE patient_id = $1
+          ORDER BY created_at DESC
+          LIMIT $2`,
+        [patientId, limit],
+      ),
+    );
+    return res.json({ items: result.rows });
+  },
+);
+
 module.exports = router;
