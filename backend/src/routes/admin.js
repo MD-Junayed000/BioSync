@@ -458,4 +458,94 @@ router.post("/remove-doctor-assignment", async (req, res) => {
   return res.json({ ok: true });
 });
 
+// =====================================================================
+// Customer Support Messages (Admin view)
+// =====================================================================
+
+// Get all support messages (admin sees all patients' messages)
+router.get("/support-messages", async (req, res) => {
+  const statusFilter = req.query.status || null;
+  const limit = Math.min(parseInt(req.query.limit || "100", 10), 500);
+
+  const result = await withService(async (client) => {
+    let query = `
+      SELECT sm.id, sm.patient_id, sm.user_id, sm.subject, sm.message,
+             sm.status, sm.admin_reply, sm.replied_at, sm.created_at,
+             p.display_name AS patient_name, u.email AS patient_email
+        FROM support_messages sm
+        JOIN patients p ON p.id = sm.patient_id
+        LEFT JOIN users u ON u.id = sm.user_id
+    `;
+    const params = [];
+    if (statusFilter) {
+      params.push(statusFilter);
+      query += ` WHERE sm.status = $${params.length}`;
+    }
+    params.push(limit);
+    query += ` ORDER BY sm.created_at DESC LIMIT $${params.length}`;
+
+    const rows = await client.query(query, params);
+    return rows.rows;
+  });
+
+  return res.json({ items: result });
+});
+
+// Update support message status / reply
+router.post("/support-messages/:messageId/reply", async (req, res) => {
+  const { messageId } = req.params;
+  const { status, adminReply } = req.body || {};
+
+  if (!status && !adminReply) {
+    return res.status(400).json({ error: "Provide status or adminReply" });
+  }
+
+  const validStatuses = ["open", "in_progress", "resolved", "closed"];
+  if (status && !validStatuses.includes(status)) {
+    return res.status(400).json({ error: `status must be one of: ${validStatuses.join(", ")}` });
+  }
+
+  const result = await withService(async (client) => {
+    const updates = [];
+    const params = [];
+
+    if (status) {
+      params.push(status);
+      updates.push(`status = $${params.length}`);
+    }
+    if (adminReply) {
+      params.push(adminReply.trim());
+      updates.push(`admin_reply = $${params.length}`);
+      updates.push(`replied_at = now()`);
+    }
+
+    params.push(messageId);
+    const row = await client.query(
+      `UPDATE support_messages SET ${updates.join(", ")}
+       WHERE id = $${params.length}
+       RETURNING id, patient_id, subject, status, admin_reply, replied_at`,
+      params,
+    );
+
+    if (row.rowCount === 0) {
+      return null;
+    }
+    return row.rows[0];
+  });
+
+  if (!result) {
+    return res.status(404).json({ error: "Support message not found" });
+  }
+
+  auditLog({
+    userId: req.user.id,
+    patientId: result.patient_id,
+    action: "admin.support_reply",
+    metadata: { messageId, status: result.status },
+    req,
+  });
+
+  return res.json({ ticket: result });
+});
+
 module.exports = router;

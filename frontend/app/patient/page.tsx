@@ -38,6 +38,16 @@ type HealthVerdict = {
   vitals_snapshot?: Record<string, unknown>;
 };
 
+type SupportTicket = {
+  id: string;
+  subject: string;
+  message: string;
+  status: "open" | "in_progress" | "resolved" | "closed";
+  admin_reply: string | null;
+  replied_at: string | null;
+  created_at: string;
+};
+
 // ----------------------- Page wrapper ---------------------------------------
 
 export default function PatientPage() {
@@ -214,6 +224,8 @@ function PatientDashboard({
 
       <CaregiverInvitePanel patientId={patientId} token={token} />
 
+      <CustomerSupportPanel patientId={patientId} token={token} />
+
       <RagChatbot patientId={patientId} token={token} />
     </main>
   );
@@ -332,6 +344,154 @@ function CaregiverInvitePanel({ patientId, token }: { patientId: string; token: 
           </ul>
         </>
       )}
+    </div>
+  );
+}
+
+// ============================================================================
+// Customer Support Panel
+// ============================================================================
+
+function CustomerSupportPanel({ patientId, token }: { patientId: string; token: string }) {
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+
+  const loadTickets = async () => {
+    try {
+      const r = await apiGet(`/patients/${patientId}/support`, token);
+      setTickets(r.items || []);
+    } catch (e) { setErr((e as Error).message); }
+  };
+
+  useEffect(() => { loadTickets(); }, [patientId, token]);
+
+  const submitTicket = async () => {
+    if (!subject.trim() || !message.trim()) return;
+    setBusy(true); setMsg(null); setErr(null);
+    try {
+      await apiPost(`/patients/${patientId}/support`, {
+        subject: subject.trim(),
+        message: message.trim(),
+      }, token);
+      setMsg("Your support request has been submitted. Our team will respond shortly.");
+      setSubject("");
+      setMessage("");
+      await loadTickets();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally { setBusy(false); }
+  };
+
+  const statusColor = (status: string) => {
+    switch (status) {
+      case "open": return "#e67e22";
+      case "in_progress": return "var(--accent-2)";
+      case "resolved": return "var(--accent)";
+      case "closed": return "#888";
+      default: return "#666";
+    }
+  };
+
+  return (
+    <div className="card" style={{ marginBottom: 18 }}>
+      <h3>Customer Support</h3>
+      <p style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 12 }}>
+        Need help? Submit a support request and our admin team will get back to you.
+      </p>
+
+      {/* Submit form */}
+      <div style={{ marginBottom: 16 }}>
+        <label>Subject</label>
+        <input
+          className="input"
+          type="text"
+          value={subject}
+          onChange={(e) => setSubject(e.target.value)}
+          placeholder="Brief description of your issue"
+          maxLength={200}
+        />
+        <label style={{ marginTop: 8 }}>Message</label>
+        <textarea
+          className="input"
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          placeholder="Describe your issue in detail..."
+          rows={4}
+          maxLength={5000}
+          style={{ resize: "vertical", minHeight: 80 }}
+        />
+        <button
+          className="button"
+          disabled={busy || !subject.trim() || !message.trim()}
+          onClick={submitTicket}
+          style={{ marginTop: 10 }}
+        >
+          {busy ? "Submitting..." : "Submit Support Request"}
+        </button>
+      </div>
+
+      {msg && <p style={{ fontSize: 12, color: "var(--accent)", marginTop: 6 }}>{msg}</p>}
+      {err && <p className="error">{err}</p>}
+
+      {/* Previous tickets */}
+      <div style={{ borderTop: "1px solid #eee", paddingTop: 12, marginTop: 12 }}>
+        <button
+          className="button secondary"
+          style={{ fontSize: 12, padding: "4px 12px" }}
+          onClick={() => setShowHistory((p) => !p)}
+        >
+          {showHistory ? "Hide" : "Show"} My Tickets ({tickets.length})
+        </button>
+
+        {showHistory && (
+          <div style={{ marginTop: 12 }}>
+            {tickets.length === 0 ? (
+              <p style={{ fontSize: 12, color: "#888" }}>No support tickets yet.</p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {tickets.map((t) => (
+                  <div key={t.id} style={{ border: "1px solid #eee", borderRadius: 8, padding: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <strong style={{ fontSize: 14 }}>{t.subject}</strong>
+                      <span style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: statusColor(t.status),
+                        textTransform: "uppercase",
+                        padding: "2px 8px",
+                        borderRadius: 4,
+                        background: `${statusColor(t.status)}15`,
+                      }}>
+                        {t.status.replace("_", " ")}
+                      </span>
+                    </div>
+                    <p style={{ fontSize: 13, color: "#444", margin: "4px 0" }}>{t.message}</p>
+                    <p style={{ fontSize: 11, color: "#888" }}>
+                      Submitted: {new Date(t.created_at).toLocaleString()}
+                    </p>
+                    {t.admin_reply && (
+                      <div style={{ marginTop: 8, padding: 8, background: "#f0f9ff", borderRadius: 6, borderLeft: "3px solid var(--accent)" }}>
+                        <strong style={{ fontSize: 12, color: "var(--accent)" }}>Admin Reply:</strong>
+                        <p style={{ fontSize: 13, margin: "4px 0 0" }}>{t.admin_reply}</p>
+                        {t.replied_at && (
+                          <p style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
+                            Replied: {new Date(t.replied_at).toLocaleString()}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

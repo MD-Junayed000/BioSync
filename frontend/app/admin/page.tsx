@@ -34,7 +34,7 @@ export default function AdminPage() {
 }
 
 function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: string; signOut: () => void }) {
-  const [tab, setTab] = useState<"overview" | "users" | "db" | "usage" | "ai-config" | "caregivers" | "assign-doctor">("overview");
+  const [tab, setTab] = useState<"overview" | "users" | "db" | "usage" | "ai-config" | "caregivers" | "assign-doctor" | "support">("overview");
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [patients, setPatients] = useState<PatientRow[]>([]);
@@ -52,6 +52,11 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
   const [doctorAssignments, setDoctorAssignments] = useState<{ patient_id: string; patient_name: string; doctor_id: string; doctor_email: string; assigned_at: string }[]>([]);
   const [assignDoctorEmail, setAssignDoctorEmail] = useState("");
   const [assignPatientId, setAssignPatientId] = useState("");
+  const [supportTickets, setSupportTickets] = useState<{ id: string; patient_id: string; patient_name: string; patient_email: string; subject: string; message: string; status: string; admin_reply: string | null; replied_at: string | null; created_at: string }[]>([]);
+  const [supportFilter, setSupportFilter] = useState<string>("");
+  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [replyStatus, setReplyStatus] = useState("resolved");
   const [error, setError] = useState<string | null>(null);
 
   // Create-user form
@@ -148,6 +153,29 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
     } catch (err) { setError((err as Error).message); }
   };
 
+  const loadSupportTickets = async () => {
+    try {
+      const query = supportFilter ? `?status=${supportFilter}` : "";
+      const r = await apiGet(`/admin/support-messages${query}`, token);
+      setSupportTickets(r.items || []);
+    } catch (err) { setError((err as Error).message); }
+  };
+
+  const replyToTicket = async (messageId: string) => {
+    if (!replyText.trim() && !replyStatus) return;
+    setError(null);
+    try {
+      await apiPost(`/admin/support-messages/${messageId}/reply`, {
+        adminReply: replyText.trim() || undefined,
+        status: replyStatus,
+      }, token);
+      setReplyingTo(null);
+      setReplyText("");
+      setReplyStatus("resolved");
+      await loadSupportTickets();
+    } catch (err) { setError((err as Error).message); }
+  };
+
   const saveAiConfig = async () => {
     setError(null);
     try {
@@ -168,6 +196,7 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
   useEffect(() => { if (tab === "ai-config") loadAiConfig(); }, [tab, token]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (tab === "caregivers") loadCaregiverMappings(); }, [tab, token]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (tab === "assign-doctor") loadDoctorAssignments(); }, [tab, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tab === "support") loadSupportTickets(); }, [tab, token, supportFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const createUser = async (e: FormEvent) => {
     e.preventDefault();
@@ -189,7 +218,7 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
 
       {/* Tab bar */}
       <div style={{ display: "flex", gap: 8, marginBottom: 18, flexWrap: "wrap" }}>
-        {(["overview", "usage", "db", "users", "ai-config", "caregivers", "assign-doctor"] as const).map((t) => (
+        {(["overview", "usage", "db", "users", "ai-config", "caregivers", "assign-doctor", "support"] as const).map((t) => (
           <button key={t} className={`button ${tab === t ? "" : "secondary"}`} onClick={() => setTab(t)}>
             {t === "overview" ? "Overview"
               : t === "usage" ? "Usage Analytics"
@@ -197,6 +226,7 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
               : t === "ai-config" ? "AI Config"
               : t === "caregivers" ? "Caregivers"
               : t === "assign-doctor" ? "Assign Doctor"
+              : t === "support" ? "Customer Support"
               : "User Mgmt"}
           </button>
         ))}
@@ -594,6 +624,133 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
                   ))}
                 </tbody>
               </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOMER SUPPORT TAB */}
+      {tab === "support" && (
+        <div className="grid" style={{ marginBottom: 18 }}>
+          <div className="card" style={{ gridColumn: "span 3" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <h3 style={{ margin: 0 }}>Customer Support Messages</h3>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <label style={{ fontSize: 12, margin: 0 }}>Filter:</label>
+                <select
+                  className="input"
+                  style={{ width: "auto", minWidth: 120 }}
+                  value={supportFilter}
+                  onChange={(e) => setSupportFilter(e.target.value)}
+                >
+                  <option value="">All</option>
+                  <option value="open">Open</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="resolved">Resolved</option>
+                  <option value="closed">Closed</option>
+                </select>
+              </div>
+            </div>
+            <p style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 12 }}>
+              Support requests from patients. You can reply and update the status of each ticket.
+            </p>
+
+            {supportTickets.length === 0 ? (
+              <p>No support messages{supportFilter ? ` with status "${supportFilter}"` : ""}.</p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {supportTickets.map((t) => (
+                  <div key={t.id} style={{ border: "1px solid #eee", borderRadius: 8, padding: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
+                          <strong style={{ fontSize: 14 }}>{t.subject}</strong>
+                          <span style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            color: t.status === "open" ? "#e67e22" :
+                                   t.status === "in_progress" ? "var(--accent-2)" :
+                                   t.status === "resolved" ? "var(--accent)" : "#888",
+                            textTransform: "uppercase",
+                            padding: "2px 6px",
+                            borderRadius: 4,
+                            background: t.status === "open" ? "#e67e2215" :
+                                        t.status === "in_progress" ? "#3498db15" :
+                                        t.status === "resolved" ? "#27ae6015" : "#88888815",
+                          }}>
+                            {t.status.replace("_", " ")}
+                          </span>
+                        </div>
+                        <p style={{ fontSize: 12, color: "#555", margin: "2px 0" }}>
+                          <strong>From:</strong> {t.patient_name} ({t.patient_email})
+                        </p>
+                        <p style={{ fontSize: 13, color: "#333", margin: "8px 0" }}>{t.message}</p>
+                        <p style={{ fontSize: 11, color: "#888" }}>
+                          Submitted: {new Date(t.created_at).toLocaleString()}
+                        </p>
+
+                        {t.admin_reply && (
+                          <div style={{ marginTop: 8, padding: 8, background: "#f0f9ff", borderRadius: 6, borderLeft: "3px solid var(--accent)" }}>
+                            <strong style={{ fontSize: 11, color: "var(--accent)" }}>Your Reply:</strong>
+                            <p style={{ fontSize: 12, margin: "4px 0 0" }}>{t.admin_reply}</p>
+                            {t.replied_at && (
+                              <p style={{ fontSize: 10, color: "#888", marginTop: 2 }}>
+                                {new Date(t.replied_at).toLocaleString()}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        className="button secondary"
+                        style={{ fontSize: 11, padding: "4px 10px", whiteSpace: "nowrap" }}
+                        onClick={() => {
+                          setReplyingTo(replyingTo === t.id ? null : t.id);
+                          setReplyText(t.admin_reply || "");
+                          setReplyStatus(t.status === "open" ? "in_progress" : "resolved");
+                        }}
+                      >
+                        {replyingTo === t.id ? "Cancel" : "Reply"}
+                      </button>
+                    </div>
+
+                    {replyingTo === t.id && (
+                      <div style={{ marginTop: 12, padding: 12, background: "#fafafa", borderRadius: 6 }}>
+                        <label style={{ fontSize: 12 }}>Update Status</label>
+                        <select
+                          className="input"
+                          value={replyStatus}
+                          onChange={(e) => setReplyStatus(e.target.value)}
+                          style={{ marginBottom: 8 }}
+                        >
+                          <option value="open">Open</option>
+                          <option value="in_progress">In Progress</option>
+                          <option value="resolved">Resolved</option>
+                          <option value="closed">Closed</option>
+                        </select>
+                        <label style={{ fontSize: 12 }}>Reply Message</label>
+                        <textarea
+                          className="input"
+                          value={replyText}
+                          onChange={(e) => setReplyText(e.target.value)}
+                          placeholder="Type your reply to the patient..."
+                          rows={3}
+                          style={{ resize: "vertical" }}
+                        />
+                        <button
+                          className="button"
+                          style={{ marginTop: 8 }}
+                          onClick={() => replyToTicket(t.id)}
+                          disabled={!replyText.trim() && replyStatus === t.status}
+                        >
+                          Send Reply
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>
