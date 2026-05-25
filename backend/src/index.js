@@ -13,6 +13,7 @@ const patientsRoutes = require("./routes/patients");
 const adminRoutes = require("./routes/admin");
 const clinicianRoutes = require("./routes/clinicians");
 const caregiverRoutes = require("./routes/caregivers");
+const supportRoutes = require("./routes/support");
 const aiMonitor = require("./lib/ai_monitor");
 
 const app = express();
@@ -76,6 +77,7 @@ app.use("/patients", patientsRoutes);
 app.use("/admin", adminRoutes);
 app.use("/clinicians", clinicianRoutes);
 app.use("/caregivers", caregiverRoutes);
+app.use("/support", supportRoutes);
 
 // 404
 app.use((req, res) => {

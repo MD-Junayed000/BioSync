@@ -34,7 +34,7 @@ export default function AdminPage() {
 }
 
 function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: string; signOut: () => void }) {
-  const [tab, setTab] = useState<"overview" | "users" | "db" | "usage" | "ai-config" | "caregivers">("overview");
+  const [tab, setTab] = useState<"overview" | "users" | "db" | "usage" | "ai-config" | "caregivers" | "support">("overview");
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [patients, setPatients] = useState<PatientRow[]>([]);
@@ -49,6 +49,10 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
   const [aiHfToken, setAiHfToken] = useState("");
   const [aiProvider, setAiProvider] = useState("huggingface");
   const [caregiverMappings, setCaregiverMappings] = useState<{ patient_id: string; display_name: string; caregiver_email: string; linked_at: string }[]>([]);
+  const [supportTickets, setSupportTickets] = useState<{ id: string; subject: string; message: string; status: string; admin_reply: string | null; replied_at: string | null; created_at: string; patient_email: string; patient_name: string }[]>([]);
+  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [replyStatus, setReplyStatus] = useState("resolved");
   const [error, setError] = useState<string | null>(null);
 
   // Create-user form
@@ -117,6 +121,25 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
     } catch (err) { setError((err as Error).message); }
   };
 
+  const loadSupport = async () => {
+    try {
+      const r = await apiGet("/support/all", token);
+      setSupportTickets(r.items || []);
+    } catch (err) { setError((err as Error).message); }
+  };
+
+  const sendReply = async (ticketId: string) => {
+    if (!replyText.trim()) return;
+    setError(null);
+    try {
+      await apiPost(`/support/${ticketId}/reply`, { reply: replyText.trim(), status: replyStatus }, token);
+      setReplyingTo(null);
+      setReplyText("");
+      setReplyStatus("resolved");
+      await loadSupport();
+    } catch (err) { setError((err as Error).message); }
+  };
+
   const saveAiConfig = async () => {
     setError(null);
     try {
@@ -136,6 +159,7 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
   useEffect(() => { if (tab === "db") loadDb(); }, [tab]);
   useEffect(() => { if (tab === "ai-config") loadAiConfig(); }, [tab]);
   useEffect(() => { if (tab === "caregivers") loadCaregiverMappings(); }, [tab]);
+  useEffect(() => { if (tab === "support") loadSupport(); }, [tab]);
 
   const createUser = async (e: FormEvent) => {
     e.preventDefault();
@@ -157,13 +181,14 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
 
       {/* Tab bar */}
       <div style={{ display: "flex", gap: 8, marginBottom: 18, flexWrap: "wrap" }}>
-        {(["overview", "usage", "db", "users", "ai-config", "caregivers"] as const).map((t) => (
+        {(["overview", "usage", "db", "users", "ai-config", "caregivers", "support"] as const).map((t) => (
           <button key={t} className={`button ${tab === t ? "" : "secondary"}`} onClick={() => setTab(t)}>
             {t === "overview" ? "Overview"
               : t === "usage" ? "Usage Analytics"
               : t === "db" ? "Database"
               : t === "ai-config" ? "AI Config"
               : t === "caregivers" ? "Caregivers"
+              : t === "support" ? "Support"
               : "User Mgmt"}
           </button>
         ))}
@@ -479,6 +504,90 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
                   ))}
                 </tbody>
               </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOMER SUPPORT TAB */}
+      {tab === "support" && (
+        <div className="grid" style={{ marginBottom: 18 }}>
+          <div className="card" style={{ gridColumn: "span 3" }}>
+            <h3>Customer Support ({supportTickets.length} tickets)</h3>
+            <p style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 12 }}>
+              Support messages from patients. Click &quot;Reply&quot; to respond and update the ticket status.
+            </p>
+            {supportTickets.length === 0 ? (
+              <p>No support tickets yet.</p>
+            ) : (
+              <div className="list" style={{ maxHeight: 600 }}>
+                {supportTickets.map((t) => (
+                  <div key={t.id} style={{ border: "1px solid #eee", borderRadius: 12, padding: 14, marginBottom: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <div>
+                        <strong>{t.patient_name || "Unknown"}</strong>
+                        <span style={{ fontSize: 12, color: "#666", marginLeft: 8 }}>({t.patient_email})</span>
+                      </div>
+                      <span className="badge" style={{
+                        background: t.status === "open" ? "#fee2e2" : t.status === "in_progress" ? "#fef3c7" : "#d1fae5",
+                        color: t.status === "open" ? "var(--danger)" : t.status === "in_progress" ? "#92400e" : "var(--accent)",
+                      }}>
+                        {t.status}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{t.subject}</div>
+                    <div style={{ fontSize: 13, color: "var(--ink-soft)", whiteSpace: "pre-wrap" }}>{t.message}</div>
+                    <div style={{ fontSize: 11, color: "#999", marginTop: 6 }}>
+                      Sent: {new Date(t.created_at).toLocaleString()}
+                    </div>
+
+                    {t.admin_reply && (
+                      <div style={{ marginTop: 10, padding: 10, background: "#f0fdf4", borderRadius: 8, fontSize: 13 }}>
+                        <strong>Admin reply:</strong> {t.admin_reply}
+                        <div style={{ fontSize: 11, color: "#666", marginTop: 4 }}>
+                          Replied: {t.replied_at ? new Date(t.replied_at).toLocaleString() : "—"}
+                        </div>
+                      </div>
+                    )}
+
+                    {!t.admin_reply && replyingTo !== t.id && (
+                      <button
+                        className="button secondary"
+                        style={{ marginTop: 8, padding: "4px 12px", fontSize: 12 }}
+                        onClick={() => { setReplyingTo(t.id); setReplyText(""); setReplyStatus("resolved"); }}
+                      >
+                        Reply
+                      </button>
+                    )}
+
+                    {replyingTo === t.id && (
+                      <div style={{ marginTop: 10 }}>
+                        <textarea
+                          className="input"
+                          rows={3}
+                          placeholder="Type your reply..."
+                          value={replyText}
+                          onChange={(e) => setReplyText(e.target.value)}
+                          style={{ resize: "vertical" }}
+                        />
+                        <div style={{ display: "flex", gap: 8, marginTop: 6, alignItems: "center" }}>
+                          <select className="input" style={{ width: "auto" }} value={replyStatus} onChange={(e) => setReplyStatus(e.target.value)}>
+                            <option value="resolved">Resolved</option>
+                            <option value="in_progress">In Progress</option>
+                            <option value="closed">Closed</option>
+                          </select>
+                          <button className="button" onClick={() => sendReply(t.id)} disabled={!replyText.trim()}>
+                            Send Reply
+                          </button>
+                          <button className="button secondary" onClick={() => setReplyingTo(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>

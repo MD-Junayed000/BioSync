@@ -166,6 +166,8 @@ function PatientDashboard({
 
       <CaregiverInvitePanel patientId={patientId} token={token} />
 
+      <SupportPanel token={token} />
+
       <RagChatbot patientId={patientId} token={token} />
     </main>
   );
@@ -481,5 +483,145 @@ function RagChatbot({ patientId, token }: { patientId: string; token: string }) 
         </div>
       )}
     </>
+  );
+}
+
+
+// ============================================================================
+// Customer Support panel — patient sends help messages to admin
+// ============================================================================
+
+type SupportTicket = {
+  id: string;
+  subject: string;
+  message: string;
+  status: string;
+  admin_reply: string | null;
+  replied_at: string | null;
+  created_at: string;
+};
+
+function SupportPanel({ token }: { token: string }) {
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  const refresh = async () => {
+    try {
+      const r = await apiGet("/support", token);
+      setTickets(r.items || []);
+    } catch (e) { setErr((e as Error).message); }
+  };
+
+  useEffect(() => { refresh(); }, [token]);
+
+  const submit = async () => {
+    if (!subject.trim() || !message.trim()) return;
+    setBusy(true); setMsg(null); setErr(null);
+    try {
+      await apiPost("/support", { subject: subject.trim(), message: message.trim() }, token);
+      setMsg("Your message has been sent to support. We'll get back to you soon.");
+      setSubject("");
+      setMessage("");
+      await refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally { setBusy(false); }
+  };
+
+  const statusColor = (s: string) =>
+    s === "open" ? "var(--danger)" :
+    s === "in_progress" ? "#92400e" :
+    "var(--accent)";
+
+  return (
+    <div className="card" style={{ marginBottom: 18 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <h3>Customer Support</h3>
+        <button
+          className="button secondary"
+          style={{ padding: "4px 12px", fontSize: 12 }}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "Collapse" : "Need Help?"}
+        </button>
+      </div>
+
+      {expanded && (
+        <div style={{ marginTop: 12 }}>
+          <p style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 10 }}>
+            Send a message to our support team. We typically respond within 24 hours.
+          </p>
+
+          <label>Subject</label>
+          <input
+            className="input"
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            placeholder="Brief summary of your issue"
+            maxLength={200}
+          />
+
+          <label>Message</label>
+          <textarea
+            className="input"
+            rows={4}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            placeholder="Describe your issue in detail..."
+            maxLength={5000}
+            style={{ resize: "vertical", marginTop: 4 }}
+          />
+
+          <button
+            className="button"
+            onClick={submit}
+            disabled={busy || !subject.trim() || !message.trim()}
+            style={{ marginTop: 10 }}
+          >
+            {busy ? "Sending..." : "Send to Support"}
+          </button>
+
+          {msg && <p style={{ fontSize: 12, color: "var(--accent)", marginTop: 8 }}>{msg}</p>}
+          {err && <p className="error">{err}</p>}
+
+          {/* Previous tickets */}
+          {tickets.length > 0 && (
+            <div style={{ marginTop: 18 }}>
+              <h4>My Previous Tickets</h4>
+              <div className="list" style={{ maxHeight: 300 }}>
+                {tickets.map((t) => (
+                  <div key={t.id} style={{ border: "1px solid #eee", borderRadius: 10, padding: 12, marginBottom: 10 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong style={{ fontSize: 13 }}>{t.subject}</strong>
+                      <span className="badge" style={{ color: statusColor(t.status) }}>
+                        {t.status}
+                      </span>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--ink-soft)", margin: "6px 0", whiteSpace: "pre-wrap" }}>{t.message}</p>
+                    <div style={{ fontSize: 11, color: "#999" }}>Sent: {new Date(t.created_at).toLocaleString()}</div>
+
+                    {t.admin_reply && (
+                      <div style={{ marginTop: 8, padding: 8, background: "#f0fdf4", borderRadius: 8, fontSize: 12 }}>
+                        <strong>Admin reply:</strong> {t.admin_reply}
+                        {t.replied_at && (
+                          <div style={{ fontSize: 11, color: "#666", marginTop: 4 }}>
+                            {new Date(t.replied_at).toLocaleString()}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

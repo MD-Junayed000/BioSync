@@ -127,6 +127,29 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS audit_logs_created_idx ON audit_logs(created_at DESC);
 
 -- ======================================================================
+-- Customer Support Tickets: patients send help messages to admin.
+-- Admin sees all tickets grouped by patient.
+-- ======================================================================
+
+CREATE TABLE IF NOT EXISTS support_tickets (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid REFERENCES users(id) ON DELETE CASCADE NOT NULL,
+  patient_id uuid REFERENCES patients(id) ON DELETE CASCADE,
+  subject text NOT NULL,
+  message text NOT NULL,
+  status text NOT NULL DEFAULT 'open'
+    CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
+  admin_reply text,
+  replied_at timestamptz,
+  replied_by uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS support_tickets_user_idx ON support_tickets(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS support_tickets_status_idx ON support_tickets(status, created_at DESC);
+
+-- ======================================================================
 -- Caregiver invites: a patient invites someone by email. The invitation
 -- holds a one-time token; on accept, a 'caregiver' user is created (or
 -- linked to an existing account) and a patient_access row is added.
