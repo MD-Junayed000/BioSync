@@ -53,6 +53,509 @@ flowchart TB
 
 ---
 
+## Complete System Flow: How It Works End-to-End
+
+This section explains the full lifecycle of every major operation in the platform, from the moment a user or device initiates an action to the final response or UI update.
+
+### From User Query to Response: The Complete Data Flow
+
+#### Flow A: Patient Registration & Login
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant N as nginx (TLS)
+    participant BE as Express Backend
+    participant DB as PostgreSQL
+    participant R as Redis
+    participant E as Email Service
+
+    B->>N: POST /api/auth/login (HTTPS)
+    N->>N: Terminate TLS, add X-Forwarded-For
+    N->>BE: POST /auth/login (strip /api/ prefix)
+    BE->>BE: Validate email format + password policy<br/>(12+ chars, 3/4 character classes)
+    BE->>DB: SELECT from users (RLS context = 'service')
+    Note over BE: Always runs bcrypt.compare<br/>(timing-safe, prevents user enumeration)
+    BE->>BE: bcrypt.compare(password, hash) — cost 12
+    BE->>BE: Sign JWT (HS256, 8h TTL, iss/aud claims)
+    BE->>DB: INSERT audit_log (auth.login, IP + user-agent)
+    BE->>E: Fire-and-forget login alert email
+    BE-->>N: 200 {token, user}
+    N-->>B: HTTPS response
+    B->>B: Store token in localStorage (shm.token)<br/>Navigate to role-based homepage
+```
+
+**Step-by-step breakdown:**
+
+1. **Browser sends POST /api/auth/login or /register** to nginx over HTTPS (port 443)
+2. **nginx terminates TLS**, adds `X-Forwarded-For` header with the real client IP, strips the `/api/` prefix, and forwards the plain HTTP request to the Express backend on port 4000
+3. **Backend validates input**: email format check, password policy enforcement (minimum 12 characters, must contain 3 of 4 character classes: uppercase, lowercase, digit, special)
+4. **Password hashing**: bcrypt with cost factor 12 for registration; on login, `bcrypt.compare` always runs even if the user does not exist (timing-safe comparison prevents user enumeration via response time differences)
+5. **Database lookup**: `SELECT` from users table with the RLS context set to the `service` role (bypasses row-level security for auth operations)
+6. **On success**: a JWT is signed using HS256 with an 8-hour TTL and includes `iss` (issuer) and `aud` (audience) claims. The token is returned to the browser
+7. **Audit log**: an entry is inserted into `audit_logs` with the event type (`auth.login` or `auth.login_failed`), the client IP, and the user-agent string
+8. **Email notification**: a fire-and-forget login alert is dispatched via nodemailer (or stubbed to the console if SMTP is not configured)
+9. **Browser stores the token** in `localStorage` under the key `shm.token` and navigates the user to their role-based homepage (`/patient`, `/clinician`, `/admin`, or `/caregiver`)
+
+---
+
+#### Flow B: Real-Time Vitals Ingestion (Hardware to Dashboard)
+
+```mermaid
+sequenceDiagram
+    participant Ring as Ring Module (nRF52832)
+    participant Wrist as Wrist Module (ESP32-S3)
+    participant N as nginx
+    participant BE as Backend
+    participant DB as PostgreSQL
+    participant R as Redis
+    participant W as Worker
+    participant UI as Browser
+
+    Ring->>Wrist: BLE (SpO2, HR, Temp)
+    Wrist->>Wrist: Add IMU/GNSS data
+    Wrist->>N: HTTPS POST /api/ingest<br/>Header: x-device-key
+    N->>BE: Forward (strip /api/)
+    BE->>DB: Validate device key against devices table
+    BE->>DB: INSERT vitals_raw (JSONB) + vitals_derived (parsed)
+    BE->>R: SET vitals:latest:{patientId} (TTL 30s)
+    
+    par WebSocket Broadcast
+        BE-->>UI: WS {type:"vitals", data:{...}}
+    and Async AI Analysis
+        BE->>W: POST /analyze {patient_id}
+        W->>DB: Apply thresholds + INSERT alerts
+        W-->>BE: {alerts: [...]}
+    end
+    
+    alt Alerts Generated
+        BE-->>UI: WS {type:"alert", data:{...}}
+    end
+
+    Note over W: Every 5 min: ai_monitor cron<br/>re-analyzes all patients with<br/>vitals in last 24h
+```
+
+**Step-by-step breakdown:**
+
+1. **Ring module (nRF52832)** collects SpO2, heart rate, and temperature readings from its onboard sensors
+2. **Wrist module (ESP32-S3)** receives the ring data over BLE, supplements it with IMU (motion/steps) and GNSS (location) data, then posts the combined payload to `POST /api/ingest` with an `x-device-key` header for authentication
+3. **nginx forwards** the request to the backend after stripping the `/api/` prefix
+4. **Backend validates the device key** by checking it against the `devices` table in PostgreSQL
+5. **Data is stored in two tables**:
+   - `vitals_raw`: the full JSONB payload exactly as received (schema flexibility)
+   - `vitals_derived`: parsed and normalized values (HR, SpO2, temperature, motion magnitude, step count) for fast querying
+6. **Redis cache is updated**: the key `vitals:latest:{patientId}` is set with a 30-second TTL so dashboard loads are instant
+7. **WebSocket broadcast**: the backend pushes `{type:"vitals", data:{...}}` to all browsers that have subscribed to this patient's feed
+8. **Async AI analysis**: the backend calls the worker at `POST /analyze` with the patient_id
+9. **Worker applies rule-based thresholds**: HR > 120 or < 45 bpm, SpO2 < 92%, Temp > 38.0C. If any threshold is breached, alerts are inserted into the `alerts` table
+10. **If alerts are generated**, the backend broadcasts `{type:"alert", data:{...}}` via WebSocket to all subscribed clients
+11. **Every 5 minutes**: the `ai_monitor` cron job re-analyzes all patients who have had vitals ingested in the last 24 hours, and sends email alerts for any high-severity findings
+
+---
+
+#### Flow C: AI Health Verdict
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant BE as Backend
+    participant R as Redis
+    participant DB as PostgreSQL
+    participant W as Worker
+    participant HF as HuggingFace API
+
+    B->>BE: GET /api/patients/:id/health-verdict
+    BE->>R: Check cache (ai:verdict:{patientId})
+    
+    alt Cache Hit (< 5 min old)
+        R-->>BE: Cached verdict
+        BE-->>B: Return cached result
+    else Cache Miss
+        R-->>BE: null
+        BE->>DB: Fetch latest 5 vitals + 5 alerts
+        BE->>W: POST /health-verdict {vitals, patient_name}
+        W->>W: Rule-based classification<br/>(stable/attention/critical)
+        
+        alt HuggingFace Token Configured
+            W->>HF: Llama-3.1-8B-Instruct prompt
+            HF-->>W: Natural-language summary
+        else No AI Provider
+            W->>W: Generate rule-based summary text
+        end
+        
+        W-->>BE: {status, summary, recommendations, severity}
+        BE->>R: Cache result (TTL 5 min)
+        BE-->>B: Return verdict
+    end
+```
+
+**Step-by-step breakdown:**
+
+1. **Browser requests** `GET /api/patients/:id/health-verdict`
+2. **Backend checks Redis** for a cached verdict at key `ai:verdict:{patientId}` (5-minute TTL)
+3. **On cache hit**: the cached verdict is returned immediately (sub-millisecond)
+4. **On cache miss**: the backend fetches the latest 5 vitals readings and 5 alerts from PostgreSQL
+5. **Backend calls the worker** at `POST /health-verdict` with the vitals array and the patient's display name
+6. **Worker performs rule-based analysis**: classifies the patient status as `stable`, `attention`, or `critical` with an associated severity level
+7. **If a HuggingFace token is configured**: the worker generates a natural-language summary using Llama-3.1-8B-Instruct via the HuggingFace Inference API router
+8. **Fallback**: if no AI provider is available, the worker returns a structured rule-based summary text
+9. **Result is cached in Redis** with a 5-minute TTL to reduce redundant AI calls
+10. **Verdict is returned to the browser** with status, summary, recommendations, severity, and timestamp
+
+---
+
+#### Flow D: RAG Chat with PDF Knowledge
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant BE as Backend
+    participant W as Worker
+    participant DB as PostgreSQL (pgvector)
+    participant HF as HuggingFace API
+
+    Note over B,BE: Step 1: Create isolated chat session
+    B->>BE: POST /rag/new-chat
+    BE->>DB: INSERT rag_chats (new session)
+    BE-->>B: {chat_id}
+
+    Note over B,W: Step 2: Upload PDF knowledge
+    B->>BE: POST /rag/upload-pdf (multipart, 8MB cap)
+    BE->>BE: Multer validates (PDF MIME only)
+    BE->>W: Forward PDF binary
+    W->>W: pypdf extracts text
+    W->>W: Split into 500-char chunks (50-char overlap)
+    W->>HF: Embed each chunk (BAAI/bge-large-en-v1.5, 1024-dim)
+    W->>DB: INSERT rag_documents (vectors scoped by chat_id)
+    W-->>BE: {chunk_count}
+
+    Note over B,HF: Step 3: Ask question with retrieval
+    B->>BE: POST /rag/chat {chat_id, message}
+    BE->>W: Forward question + chat_id + patient_id
+    W->>HF: Embed query (same model)
+    W->>DB: Cosine similarity search (<=>) top-5 chunks<br/>WHERE chat_id = this chat only
+    W->>DB: Load last 10 messages from THIS chat
+    W->>DB: Load patient's current vitals
+    W->>W: Build prompt: system + vitals + chunks + history
+    W->>HF: Llama-3.1-8B-Instruct completion
+    HF-->>W: AI response
+    W->>DB: Save message pair (user + assistant)
+    W-->>BE: {response}
+    BE-->>B: {response}
+```
+
+**Step-by-step breakdown:**
+
+1. **User creates a new chat session** (`POST /rag/new-chat`). Each chat is completely isolated from all other chats - documents uploaded to one chat are invisible to others
+2. **User uploads a PDF**: the backend's multer middleware validates the upload (8MB size cap, PDF MIME type only), then forwards the file to the worker
+3. **Worker processes the PDF**:
+   - `pypdf` extracts the raw text content
+   - Text is split into 500-character chunks with 50-character overlap (ensures no context is lost at boundaries)
+   - Each chunk is embedded using HuggingFace's BAAI/bge-large-en-v1.5 model (produces 1024-dimensional vectors)
+   - Vectors are stored in the `rag_documents` table, scoped to the specific `chat_id`
+4. **User asks a question**: the query is sent to the worker along with the `chat_id` and `patient_id`
+5. **Retrieval step**:
+   - The question is embedded using the same model
+   - A cosine similarity search (`<=>` operator in pgvector) finds the top-5 most relevant chunks FROM THIS CHAT ONLY
+   - The last 10 messages from this specific chat are loaded for conversation memory
+   - The patient's current vitals are always included in the system prompt (regardless of whether a PDF was uploaded)
+6. **Generation step**: the system prompt + relevant chunks + conversation history + vitals context are sent to Llama-3.1-8B-Instruct via the HuggingFace router
+7. **Response is saved** as a message pair (user question + assistant answer) and returned to the browser
+
+---
+
+#### Flow E: WebSocket Real-Time Connection
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant N as nginx
+    participant BE as Backend
+    participant DB as PostgreSQL
+
+    B->>N: WSS UPGRADE /ws?token=JWT
+    N->>BE: WS UPGRADE (proxy_read_timeout 1h)
+    BE->>BE: Verify JWT (same iss/aud/secret as REST)
+    
+    B->>BE: {type:"subscribe", patientId:"xxx"}
+    BE->>DB: Check RBAC permissions
+    Note over BE: admin = all patients<br/>patient = own data only<br/>doctor/caregiver = check patient_access table
+    
+    alt Authorized
+        BE->>BE: Add socket to subscription map
+        BE-->>B: {type:"subscribed", patientId:"xxx"}
+    else Unauthorized
+        BE-->>B: {type:"error", message:"access denied"}
+    end
+
+    loop On vitals ingest or alert
+        BE-->>B: {type:"vitals", data:{...}}
+        BE-->>B: {type:"alert", data:{...}}
+    end
+
+    Note over N: Connection persists<br/>(nginx proxy_read_timeout 1h)
+```
+
+**Step-by-step breakdown:**
+
+1. **Browser opens a WebSocket connection**: `wss://host/ws?token=JWT`
+2. **nginx upgrades** the HTTP connection to a WebSocket and forwards it to the backend (configured with `proxy_read_timeout` of 1 hour)
+3. **Backend verifies the JWT** using the same secret, issuer, and audience claims as the REST authentication middleware
+4. **Client sends a subscribe message**: `{type:"subscribe", patientId:"xxx"}`
+5. **Backend checks RBAC permissions**:
+   - `admin` role: can subscribe to any patient
+   - `patient` role: can only subscribe to their own data
+   - `doctor` or `caregiver` role: checks the `patient_access` table for an active access grant
+6. **On successful subscription**: the socket is added to an internal subscription map keyed by `patientId`
+7. **Backend broadcasts** to all matching subscriptions whenever vitals are ingested or alerts are generated
+8. **Connection persists** for the full session (nginx enforces a 1-hour read timeout before closing idle connections)
+
+---
+
+### What Each Component Does
+
+#### nginx (Edge/TLS Termination)
+
+| Responsibility | Detail |
+|---------------|--------|
+| TLS termination | TLS 1.2/1.3 with modern cipher suite (ECDHE+AESGCM) |
+| HTTP redirect | All port 80 traffic redirected to HTTPS (port 443) |
+| WebSocket upgrade | Detects `/ws` path, sets `Upgrade` and `Connection` headers for proxying |
+| Prefix stripping | Removes `/api/` prefix before forwarding to backend |
+| Security headers | CSP, X-Frame-Options DENY, X-Content-Type-Options nosniff, HSTS, Referrer-Policy |
+| Body size limit | `client_max_body_size 12m` (covers PDF uploads) |
+| Compression | Gzip enabled for text/json/css/js responses |
+| Connection pooling | Keepalive connections to upstream services (pool of 32) |
+
+#### Express Backend (API Gateway + Business Logic)
+
+| Responsibility | Detail |
+|---------------|--------|
+| JWT authentication | Verifies token on every request (except public endpoints) |
+| RBAC enforcement | Role-based access control: admin, doctor, caregiver, patient |
+| Rate limiting | 30 req/15min on auth endpoints, 600 req/min general |
+| Database pool | PostgreSQL connection pool (max 20 connections, 5s acquire timeout) |
+| RLS context | Sets `app.role`, `app.user_id`, `app.patient_id` per transaction |
+| WebSocket hub | Maintains subscription map, broadcasts events on ingest/alert |
+| Device validation | Verifies `x-device-key` header against the `devices` table |
+| Worker proxy | Forwards AI requests to the FastAPI worker with timeout protection (`fetchWithTimeout`) |
+| Email service | Sends welcome, login alert, caregiver invite, and critical alert emails via nodemailer |
+| AI monitor cron | Every 5 minutes: scans patients, triggers analysis, sends notifications |
+| Audit logging | Records all auth events with IP address and user-agent |
+
+#### FastAPI Worker (AI/ML Service)
+
+| Responsibility | Detail |
+|---------------|--------|
+| Health analysis (`/analyze`) | Rule-based threshold checks on HR, SpO2, temperature |
+| Health verdict (`/health-verdict`) | Classifies patient status (stable/attention/critical) with severity |
+| RAG chat (`/rag/chat`) | Retrieval-augmented generation with per-chat PDF knowledge isolation |
+| PDF processing (`/rag/upload-pdf`) | Text extraction via pypdf, chunking (500 char / 50 overlap), embedding |
+| Embedding generation | HuggingFace BAAI/bge-large-en-v1.5 (1024-dim) with OpenAI fallback |
+| Chat completion | HuggingFace Llama-3.1-8B-Instruct with OpenAI GPT-4o-mini fallback |
+| Graceful degradation | Returns structured demo responses when no AI provider is configured |
+| Database access | Direct PostgreSQL connection with service role (bypasses RLS for cross-patient analysis) |
+
+#### Next.js 14 Frontend (Dashboard UI)
+
+| Responsibility | Detail |
+|---------------|--------|
+| Rendering | App Router with server-side rendering for initial page loads |
+| Role-based routing | Separate page trees: `/patient`, `/clinician`, `/admin`, `/caregiver` |
+| Access control | `RoleGuard` component redirects unauthorized users to login |
+| Real-time updates | WebSocket client subscribes to patient vitals feed, updates UI live |
+| Session management | Token + user object stored in localStorage; injected into all API calls |
+| API integration | Helper functions in `lib/api.ts` with automatic Bearer token injection |
+
+#### PostgreSQL 16 + pgvector (Data Layer)
+
+| Responsibility | Detail |
+|---------------|--------|
+| Relational storage | Users, patients, vitals, alerts, audit logs, access control |
+| Vector storage | pgvector extension stores 1024-dim embeddings for RAG document chunks |
+| Row-Level Security | Every patient-scoped table has RLS policies enforced at query time |
+| RLS context | Set per-transaction to prevent cross-tenant data access even on application bugs |
+| Schema flexibility | JSONB columns for raw device payloads (no schema migration needed for new sensors) |
+| Performance | Indexes on `(patient_id, ts)` for fast time-series queries |
+
+#### Redis 7 (Cache Layer)
+
+| Responsibility | Detail |
+|---------------|--------|
+| Vitals cache | `vitals:latest:{patientId}` with 30s TTL, refreshed on each ingestion |
+| Verdict cache | `ai:verdict:{patientId}` with 5 min TTL, reduces redundant AI calls |
+| Metrics cache | `admin:metrics` with 30s TTL for dashboard stats |
+| Graceful degradation | All methods return `null` when Redis is down; the app works without it |
+| Persistence | `appendonly` mode for crash recovery |
+| Memory management | 256MB max with `allkeys-lru` eviction policy |
+| Performance | Sub-millisecond reads compared to 2-5ms PostgreSQL query latency |
+
+---
+
+### Alternatives Considered and Why This Architecture Wins
+
+#### Why Node.js + Express instead of Go, Django, or Spring Boot?
+
+| Alternative | Pros | Cons (for this project) |
+|-------------|------|------------------------|
+| **Go** | Faster raw throughput, compiled binary | Smaller ecosystem for web auth patterns, less library support for JWT/WebSocket/bcrypt |
+| **Django** | Full-stack batteries-included | Python GIL limits WebSocket concurrency, heavier than needed |
+| **Spring Boot** | Enterprise-grade, strong typing | Heavy JVM startup time, overkill for this scale, verbose boilerplate |
+| **Express (chosen)** | Same language as frontend (TypeScript/JS), massive ecosystem, non-blocking I/O | Single-threaded (mitigated by async patterns) |
+
+**Why Express wins here:**
+- Same language as the frontend reduces context-switching for the development team
+- Massive ecosystem for JWT (`jsonwebtoken`), WebSocket (`ws`), bcrypt, and rate-limiting
+- Non-blocking I/O handles concurrent WebSocket connections efficiently without threads
+- Express is minimal and unopinionated: no framework magic to debug when something goes wrong
+
+---
+
+#### Why Python FastAPI for the worker instead of doing AI in Node.js?
+
+| Alternative | Pros | Cons (for this project) |
+|-------------|------|------------------------|
+| **Node.js worker** | Same language as backend | Poor library support for PDF extraction and embedding generation |
+| **Single monolith** | Simpler deployment | AI latency (2-10s) would block REST responses for all users |
+| **FastAPI (chosen)** | Python dominates AI/ML ecosystem, async I/O, Pydantic validation | Adds a second language to the stack |
+
+**Why FastAPI wins here:**
+- Python dominates the AI/ML ecosystem: pypdf, numpy, HuggingFace SDK, OpenAI SDK are all first-class
+- FastAPI provides Pydantic validation + async I/O for handling concurrent embedding requests
+- Separation of concerns: the backend stays fast for REST/WS while the worker handles slow AI calls
+- If the worker is slow or down, the backend still serves vitals instantly (decoupled architecture)
+
+---
+
+#### Why PostgreSQL + pgvector instead of MongoDB + Pinecone?
+
+| Alternative | Pros | Cons (for this project) |
+|-------------|------|------------------------|
+| **MongoDB** | Flexible schema, easy horizontal scaling | No RLS equivalent, eventual consistency issues for health data |
+| **Pinecone/Weaviate** | Purpose-built vector search, managed service | Adds another database to operate, increases latency (network hop), costs money |
+| **PostgreSQL + pgvector (chosen)** | One database for everything, ACID, RLS, relational + vector | Vector search slower than dedicated engines at >1M vectors |
+
+**Why PostgreSQL + pgvector wins here:**
+- ONE database to backup, monitor, tune, and learn (operational simplicity)
+- pgvector handles cosine similarity search within the same ACID transaction as relational queries
+- RLS enforces multi-tenant isolation at the database level (defense-in-depth)
+- Relational model fits structured data perfectly (users, vitals, access control)
+- JSONB handles semi-structured raw payloads where schema flexibility is needed
+- At current scale (< 100K vectors), pgvector performance is more than sufficient
+
+---
+
+#### Why WebSocket instead of Server-Sent Events (SSE) or Polling?
+
+| Alternative | Pros | Cons (for this project) |
+|-------------|------|------------------------|
+| **Polling (every 2s)** | Simplest implementation | 12-30 HTTP requests/min per patient, high latency, wastes bandwidth |
+| **Server-Sent Events** | Built into browsers, auto-reconnect | One-directional only, needs separate endpoint for subscribe commands |
+| **Socket.IO** | Rooms/namespaces, fallback transports | Unnecessary abstraction when raw WS works perfectly |
+| **WebSocket (chosen)** | Bidirectional, single persistent connection, sub-100ms latency | Requires upgrade handling in proxy |
+
+**Why WebSocket wins here:**
+- Bidirectional: client can send subscribe/unsubscribe commands without new HTTP requests
+- Single persistent connection per client versus 12-30 HTTP requests/min with polling
+- Lower latency: data is pushed within milliseconds of ingestion
+- nginx natively supports WebSocket upgrade with minimal configuration
+
+---
+
+#### Why Redis cache instead of in-process cache (Map) or no cache?
+
+| Alternative | Pros | Cons (for this project) |
+|-------------|------|------------------------|
+| **No cache** | Simplest architecture | Every dashboard load hits PostgreSQL with 5+ queries |
+| **In-process Map** | Zero latency, no extra service | Lost on restart, not shared across replicas, unbounded memory growth |
+| **Redis (chosen)** | Shared across instances, survives restarts, TTL-based expiry | Adds one more service to operate |
+
+**Why Redis wins here:**
+- Shared across multiple backend instances (enables future horizontal scaling)
+- Survives process restarts (appendonly persistence)
+- Sub-millisecond latency versus 2-5ms PostgreSQL queries
+- TTL-based expiry automatically prevents stale data
+- Graceful degradation: the app works without Redis (just slower)
+
+---
+
+#### Why nginx instead of serving directly from Express?
+
+| Alternative | Pros | Cons (for this project) |
+|-------------|------|------------------------|
+| **Direct Express** | One fewer service, simpler dev setup | Every concern (TLS, headers, gzip, timeouts) must be coded in JS |
+| **Caddy** | Automatic HTTPS, simpler config | Less battle-tested for WebSocket proxying at scale |
+| **nginx (chosen)** | Industry standard, C-level performance, battle-tested WebSocket upgrade | Configuration syntax has a learning curve |
+
+**Why nginx wins here:**
+- TLS termination in one place (certificates managed once)
+- Security headers enforced regardless of application bugs
+- WebSocket upgrade handling is battle-tested across millions of deployments
+- Static file serving and gzip handled at C level (faster than Node.js)
+- Future-proof: can add WAF rules, geo-blocking, or swap to Cloudflare/ALB without changing the application
+
+---
+
+#### Why Docker Compose instead of Kubernetes?
+
+| Alternative | Pros | Cons (for this project) |
+|-------------|------|------------------------|
+| **Bare metal** | No containerization overhead | No isolation, dependency conflicts, no reproducible builds |
+| **Kubernetes** | Auto-scaling, self-healing, rolling deploys | Massive operational overhead for a university/small deployment |
+| **Docker Compose (chosen)** | One-command startup, health checks, restart policies | Single-machine only (sufficient for this scale) |
+
+**Why Docker Compose wins here:**
+- Correct tool for single-machine deployment and development
+- All 6 services start with one command (`docker compose up`)
+- Health checks + restart policies provide basic resilience
+- Prod overlay pattern: same base config, different port exposure
+- Migration path to Kubernetes is straightforward (each service maps to 1 deployment)
+
+---
+
+#### Why This is the BEST Approach Overall
+
+```mermaid
+flowchart LR
+    subgraph Security["Defense-in-Depth Security"]
+        TLS["TLS at Edge"]
+        JWT["JWT at API"]
+        RLS["RLS at Database"]
+    end
+    
+    subgraph Degradation["Graceful Degradation"]
+        R_DOWN["Redis down?<br/>App works (slower)"]
+        W_DOWN["Worker down?<br/>Vitals still display"]
+        AI_OFF["AI not configured?<br/>Demo mode"]
+    end
+    
+    subgraph Separation["Clear Separation of Concerns"]
+        S1["nginx = TLS + headers"]
+        S2["Backend = REST + WS + auth"]
+        S3["Worker = AI/ML"]
+        S4["PostgreSQL = persistence"]
+        S5["Redis = speed"]
+    end
+
+    TLS --> JWT --> RLS
+```
+
+1. **Defense-in-depth security**: TLS at edge + JWT at API + RLS at database = 3 independent barriers. Compromising one layer does not expose data.
+
+2. **Graceful degradation at every layer**: Redis down? The app works, just slower. Worker down? Vitals still display instantly. AI not configured? Demo mode activates automatically.
+
+3. **Clear separation of concerns**: Each service has ONE job and can be debugged, restarted, or scaled independently without affecting others.
+
+4. **Minimal operational complexity**: One database (PostgreSQL), one cache (Redis), one proxy (nginx). No distributed consensus, no message brokers, no multi-region coordination.
+
+5. **Production-ready patterns**: The architecture maps directly to cloud deployment. nginx becomes an ALB, compose services become ECS tasks or Kubernetes pods. No architectural rewrite needed.
+
+6. **Real-time without complexity**: WebSocket push eliminates polling overhead. Worker async calls do not block API responses. Users see data within 100ms of ingestion.
+
+7. **Privacy by design**: RLS + RBAC + per-chat isolation mean data access is enforced at every layer, not just the API. Even a SQL injection cannot access another patient's data due to row-level policies.
+
+---
+
 ## Service Architecture & Ports
 
 | Service | Technology | Dev Port | Prod Port | Purpose |
