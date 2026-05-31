@@ -53,6 +53,217 @@ flowchart TB
 
 ---
 
+## Architecture Classification: Monolith or Microservice?
+
+### The Answer: Service-Oriented Architecture (SOA) — Neither Pure Monolith Nor Pure Microservice
+
+This system is a **service-oriented architecture (SOA)** that sits between a monolith and a microservice system. It has **4 independently deployable services** (backend, worker, frontend, nginx) sharing **1 database** and communicating over **internal HTTP and WebSocket**.
+
+```mermaid
+flowchart LR
+    subgraph "Pure Monolith"
+        M["Single process\nOne codebase\nOne deployment"]
+    end
+    
+    subgraph "This System (SOA)"
+        S["4 services\n2 languages\n1 shared database\nDocker Compose deploy"]
+    end
+    
+    subgraph "Pure Microservice"
+        MS["Many services\nEach owns its DB\nEvent-driven\nIndependent deploys"]
+    end
+    
+    M -. "More coupled" .-> S -. "More decoupled" .-> MS
+    
+    style S fill:#FFE0B2,stroke:#333
+```
+
+#### Why It Is NOT a Monolith
+
+| Monolith Characteristic | This System |
+|------------------------|-------------|
+| Single deployable unit | ❌ 4 separate Docker containers, each with its own Dockerfile |
+| Single programming language | ❌ Node.js (backend) + Python (worker) + TypeScript (frontend) |
+| Single process | ❌ Each service runs its own process, restarts independently |
+| Shared memory/state | ❌ Services communicate only via HTTP, WebSocket, and shared database |
+| All-or-nothing scaling | ❌ Worker can be scaled independently of backend |
+| Single failure domain | ❌ Worker crashing does not crash the backend or frontend |
+
+#### Why It Is NOT a Pure Microservice
+
+| Microservice Characteristic | This System |
+|----------------------------|-------------|
+| Each service owns its database | ❌ All services share ONE PostgreSQL instance |
+| Event-driven communication | ❌ Synchronous HTTP calls between backend and worker |
+| Independent deployment pipelines | ❌ Single `docker compose` deploys everything together |
+| Service discovery / registry | ❌ Docker DNS resolves service names directly |
+| Per-service data isolation | ❌ Worker reads/writes the same tables as backend |
+| Circuit breakers / mesh | ❌ Simple timeout-based error handling |
+
+#### What Makes It SOA (The Middle Ground)
+
+1. **Separate services with clear boundaries**: Backend handles auth/REST/WS, Worker handles AI/ML, Frontend handles UI, nginx handles edge security
+2. **Shared data layer**: All services access the same PostgreSQL — no data duplication, no sync issues
+3. **Synchronous internal communication**: Backend calls Worker via HTTP (not message queues)
+4. **Single deployment unit**: `docker compose up` brings everything together
+5. **Independent restartability**: Any service can crash/restart without taking down others
+6. **Mixed languages**: Uses the best language for each concern (Node for I/O, Python for AI)
+
+---
+
+### Complete Interaction Map: How Every Component Talks to Every Other
+
+```mermaid
+flowchart TB
+    %% External actors
+    Ring["🔧 Ring Module\n(nRF52832)"]
+    Wrist["🔧 Wrist Module\n(ESP32-S3)"]
+    Browser["🖥️ Browser\n(Patient/Doctor/Admin/Caregiver)"]
+    HF["☁️ HuggingFace\nInference API"]
+    SMTP["☁️ SMTP\n(Gmail/SendGrid)"]
+
+    %% Internal services
+    Nginx["nginx\n:443 / :80"]
+    Backend["Express Backend\n:4000"]
+    Worker["FastAPI Worker\n:5001"]
+    Frontend["Next.js Frontend\n:3000"]
+    PG[("PostgreSQL 16\n+ pgvector\n:5432")]
+    Redis[("Redis 7\n:6379")]
+
+    %% Hardware to Edge
+    Ring -- "① BLE\n(SpO2, HR, Temp)" --> Wrist
+    Wrist -- "② HTTPS POST /api/ingest\nHeader: x-device-key" --> Nginx
+
+    %% Browser to Edge
+    Browser -- "③ HTTPS REST\n(login, data, admin)" --> Nginx
+    Browser -- "④ WSS /ws?token=JWT\n(real-time feed)" --> Nginx
+
+    %% Edge to Application
+    Nginx -- "⑤ HTTP /auth/*, /patients/*, /admin/*\n(strip /api/ prefix)" --> Backend
+    Nginx -- "⑥ WS upgrade /ws\n(proxy_read_timeout 1h)" --> Backend
+    Nginx -- "⑦ HTTP / (all other paths)\n(proxy to frontend)" --> Frontend
+
+    %% Backend to Data
+    Backend -- "⑧ SQL queries\n(connection pool max=20)\n+ RLS context per txn" --> PG
+    Backend -- "⑨ GET/SET/DEL\n(vitals cache 30s, verdict 5m)" --> Redis
+
+    %% Backend to Worker
+    Backend -- "⑩ POST /analyze\n(on each vitals ingest)" --> Worker
+    Backend -- "⑪ POST /health-verdict\n(on patient dashboard load)" --> Worker
+    Backend -- "⑫ POST /chat\n(legacy AI chat)" --> Worker
+    Backend -- "⑬ POST /rag/new-chat\n     POST /rag/chat\n     GET /rag/chats/:id\n     GET /rag/messages/:id" --> Worker
+
+    %% Worker to Data
+    Worker -- "⑭ SQL queries\n(service role, bypasses RLS)\nINSERT alerts, ai_insights,\nrag_documents, rag_chat_messages" --> PG
+
+    %% Worker to External
+    Worker -- "⑮ HTTPS POST\nEmbed: api-inference.huggingface.co\nChat: router.huggingface.co/v1/chat/completions" --> HF
+
+    %% Backend to External
+    Backend -- "⑯ SMTP\n(welcome, login alert,\ncritical alert, caregiver invite)" --> SMTP
+
+    %% Backend to Browser (push)
+    Backend -. "⑰ WS push\n{type:'vitals'}\n{type:'alert'}\n{type:'chat'}" .-> Browser
+
+    style Nginx fill:#C8E6C9
+    style Backend fill:#FFE0B2
+    style Worker fill:#FFE0B2
+    style Frontend fill:#FFE0B2
+    style PG fill:#BBDEFB
+    style Redis fill:#BBDEFB
+```
+
+---
+
+### Interaction Matrix (Who Talks to Whom)
+
+| From → To | nginx | Backend | Worker | Frontend | PostgreSQL | Redis | HuggingFace | SMTP | Browser |
+|-----------|:-----:|:-------:|:------:|:--------:|:----------:|:-----:|:-----------:|:----:|:-------:|
+| **Ring/Wrist** | HTTPS | — | — | — | — | — | — | — | — |
+| **Browser** | HTTPS/WSS | — | — | — | — | — | — | — | — |
+| **nginx** | — | HTTP/WS | — | HTTP | — | — | — | — | — |
+| **Backend** | — | — | HTTP | — | SQL | TCP | — | SMTP | WS push |
+| **Worker** | — | — | — | — | SQL | — | HTTPS | — | — |
+| **Frontend** | — | — | — | — | — | — | — | — | HTML/JS |
+
+**Key observations from the matrix:**
+- **nginx is the single entry point**: Nothing from the outside reaches backend, worker, or frontend directly (in production mode)
+- **Backend is the orchestrator**: It talks to every other internal component (Worker, PostgreSQL, Redis, Browser via WS, SMTP)
+- **Worker is focused**: It only talks to PostgreSQL (for data) and HuggingFace (for AI). It never talks to Redis, nginx, or the browser directly
+- **Frontend is passive**: It only serves HTML/JS to the browser. It makes no server-side calls to other services at runtime (all API calls happen client-side through nginx)
+- **No circular dependencies**: Data flows in a clear direction — Browser → nginx → Backend → Worker → HuggingFace
+
+---
+
+### Communication Protocols Between Services
+
+| Connection | Protocol | Port | Auth Method | Timeout | Direction |
+|-----------|----------|------|-------------|---------|-----------|
+| Browser → nginx | HTTPS (TLS 1.2/1.3) | 443 | — | — | Request/Response |
+| Browser → nginx | WSS | 443 | JWT in query param | 1 hour | Bidirectional persistent |
+| Wrist → nginx | HTTPS | 443 | x-device-key header | — | Request/Response |
+| nginx → Backend | HTTP | 4000 | X-Forwarded-For | 60s | Request/Response |
+| nginx → Backend | WS | 4000 | — (upgrade) | 1 hour | Bidirectional |
+| nginx → Frontend | HTTP | 3000 | — | — | Request/Response |
+| Backend → Worker | HTTP | 5001 | None (internal network) | 10-120s | Request/Response |
+| Backend → PostgreSQL | TCP (pg wire) | 5432 | Username/password | 5s connect | Request/Response |
+| Backend → Redis | TCP (RESP) | 6379 | Optional password | 3 retries | Request/Response |
+| Backend → SMTP | TCP (SMTP) | 587 | Username/password | — | Fire-and-forget |
+| Backend → Browser | WS | — | JWT verified on connect | — | Server push |
+| Worker → PostgreSQL | TCP (pg wire) | 5432 | Username/password | — | Request/Response |
+| Worker → HuggingFace | HTTPS | 443 | Bearer token | 60-90s | Request/Response |
+
+---
+
+### Data Ownership and Shared State
+
+```mermaid
+flowchart TB
+    subgraph PostgreSQL["PostgreSQL (Shared Database)"]
+        direction TB
+        BE_OWNS["Backend writes/reads:\n• users\n• patients\n• devices\n• vitals_raw\n• vitals_derived\n• patient_access\n• audit_logs\n• caregiver_invites\n• notification_prefs\n• support_messages"]
+        
+        W_OWNS["Worker writes/reads:\n• alerts\n• ai_insights\n• chat_sessions\n• chat_messages\n• chat_embeddings\n• rag_chats\n• rag_chat_messages\n• rag_documents\n• ai_config"]
+        
+        BOTH["Both read:\n• patients (display_name)\n• vitals_derived (for analysis)\n• ai_config (for provider settings)"]
+    end
+    
+    subgraph Redis["Redis (Backend Only)"]
+        direction TB
+        R_KEYS["• vitals:latest:{patientId} — 30s TTL\n• ai:verdict:{patientId} — 5min TTL\n• admin:metrics — 30s TTL\n• patient:summary:{patientId} — 60s TTL\n• alerts:recent:{patientId} — 60s TTL"]
+    end
+    
+    Backend --> BE_OWNS
+    Backend --> BOTH
+    Worker --> W_OWNS
+    Worker --> BOTH
+    Backend --> R_KEYS
+    
+    style PostgreSQL fill:#BBDEFB
+    style Redis fill:#C8E6C9
+```
+
+**Why shared database works here (and when it would not):**
+- ✅ Works: Small team, single deployment, < 100 concurrent users, services are tightly coupled in business logic
+- ❌ Would NOT work: 50+ developers, independent release schedules per service, services need different consistency guarantees, or you need to scale database writes independently
+
+---
+
+### Failure Isolation: What Happens When Each Service Dies
+
+| Service Down | Impact | Degradation Behavior |
+|-------------|--------|---------------------|
+| **nginx** | 🔴 Total outage | Nothing is reachable from outside. No mitigation possible. |
+| **Backend** | 🔴 Major outage | No REST API, no WebSocket, no ingestion. Frontend serves stale pages. |
+| **Worker** | 🟡 AI features unavailable | Vitals still ingest and display. Health verdicts fall back to rule-based. RAG chat returns error. |
+| **Frontend** | 🟡 Dashboard unavailable | API still works for devices. WebSocket still pushes data. Devices still ingest. |
+| **PostgreSQL** | 🔴 Total data outage | Nothing works. All reads/writes fail. Backend returns 500. |
+| **Redis** | 🟢 Slight slowdown | All cache methods return null. App falls through to PostgreSQL. No user-visible errors. |
+| **HuggingFace** | 🟢 AI fallback mode | Embeddings return null (RAG upload fails). Chat returns "demo mode" response. Verdicts use rule-based only. |
+| **SMTP** | 🟢 Emails silently fail | Logs warning. No user-facing impact. All auth/data flows continue. |
+
+---
+
 ## Complete System Flow: How It Works End-to-End
 
 This section explains the full lifecycle of every major operation in the platform, from the moment a user or device initiates an action to the final response or UI update.
@@ -204,7 +415,7 @@ sequenceDiagram
 
 ---
 
-#### Flow D: RAG Chat with PDF Knowledge
+#### Flow D: RAG Chat (AI Health Assistant)
 
 ```mermaid
 sequenceDiagram
@@ -219,20 +430,10 @@ sequenceDiagram
     BE->>DB: INSERT rag_chats (new session)
     BE-->>B: {chat_id}
 
-    Note over B,W: Step 2: Upload PDF knowledge
-    B->>BE: POST /rag/upload-pdf (multipart, 8MB cap)
-    BE->>BE: Multer validates (PDF MIME only)
-    BE->>W: Forward PDF binary
-    W->>W: pypdf extracts text
-    W->>W: Split into 500-char chunks (50-char overlap)
-    W->>HF: Embed each chunk (BAAI/bge-large-en-v1.5, 1024-dim)
-    W->>DB: INSERT rag_documents (vectors scoped by chat_id)
-    W-->>BE: {chunk_count}
-
-    Note over B,HF: Step 3: Ask question with retrieval
+    Note over B,HF: Step 2: Ask question with retrieval
     B->>BE: POST /rag/chat {chat_id, message}
     BE->>W: Forward question + chat_id + patient_id
-    W->>HF: Embed query (same model)
+    W->>HF: Embed query (BAAI/bge-large-en-v1.5, 1024-dim)
     W->>DB: Cosine similarity search (<=>) top-5 chunks<br/>WHERE chat_id = this chat only
     W->>DB: Load last 10 messages from THIS chat
     W->>DB: Load patient's current vitals
@@ -246,21 +447,15 @@ sequenceDiagram
 
 **Step-by-step breakdown:**
 
-1. **User creates a new chat session** (`POST /rag/new-chat`). Each chat is completely isolated from all other chats - documents uploaded to one chat are invisible to others
-2. **User uploads a PDF**: the backend's multer middleware validates the upload (8MB size cap, PDF MIME type only), then forwards the file to the worker
-3. **Worker processes the PDF**:
-   - `pypdf` extracts the raw text content
-   - Text is split into 500-character chunks with 50-character overlap (ensures no context is lost at boundaries)
-   - Each chunk is embedded using HuggingFace's BAAI/bge-large-en-v1.5 model (produces 1024-dimensional vectors)
-   - Vectors are stored in the `rag_documents` table, scoped to the specific `chat_id`
-4. **User asks a question**: the query is sent to the worker along with the `chat_id` and `patient_id`
-5. **Retrieval step**:
-   - The question is embedded using the same model
-   - A cosine similarity search (`<=>` operator in pgvector) finds the top-5 most relevant chunks FROM THIS CHAT ONLY
+1. **User creates a new chat session** (`POST /rag/new-chat`). Each chat is completely isolated from all other chats
+2. **User asks a question**: the query is sent to the worker along with the `chat_id` and `patient_id`
+3. **Retrieval step**:
+   - The question is embedded using HuggingFace's BAAI/bge-large-en-v1.5 model (produces 1024-dimensional vectors)
+   - A cosine similarity search (`<=>` operator in pgvector) finds the top-5 most relevant chunks from existing knowledge
    - The last 10 messages from this specific chat are loaded for conversation memory
-   - The patient's current vitals are always included in the system prompt (regardless of whether a PDF was uploaded)
-6. **Generation step**: the system prompt + relevant chunks + conversation history + vitals context are sent to Llama-3.1-8B-Instruct via the HuggingFace router
-7. **Response is saved** as a message pair (user question + assistant answer) and returned to the browser
+   - The patient's current vitals are always included in the system prompt
+4. **Generation step**: the system prompt + relevant chunks + conversation history + vitals context are sent to Llama-3.1-8B-Instruct via the HuggingFace router
+5. **Response is saved** as a message pair (user question + assistant answer) and returned to the browser
 
 ---
 
