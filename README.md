@@ -151,7 +151,7 @@ flowchart TB
     Backend -- "⑩ POST /analyze\n(on each vitals ingest)" --> Worker
     Backend -- "⑪ POST /health-verdict\n(on patient dashboard load)" --> Worker
     Backend -- "⑫ POST /chat\n(legacy AI chat)" --> Worker
-    Backend -- "⑬ POST /rag/new-chat\n     POST /rag/chat\n     POST /rag/upload-pdf\n     GET /rag/chats/:id\n     GET /rag/messages/:id" --> Worker
+    Backend -- "⑬ POST /rag/new-chat\n     POST /rag/chat\n     GET /rag/chats/:id\n     GET /rag/messages/:id" --> Worker
 
     %% Worker to Data
     Worker -- "⑭ SQL queries\n(service role, bypasses RLS)\nINSERT alerts, ai_insights,\nrag_documents, rag_chat_messages" --> PG
@@ -415,7 +415,7 @@ sequenceDiagram
 
 ---
 
-#### Flow D: RAG Chat with PDF Knowledge
+#### Flow D: RAG Chat (AI Health Assistant)
 
 ```mermaid
 sequenceDiagram
@@ -430,20 +430,10 @@ sequenceDiagram
     BE->>DB: INSERT rag_chats (new session)
     BE-->>B: {chat_id}
 
-    Note over B,W: Step 2: Upload PDF knowledge
-    B->>BE: POST /rag/upload-pdf (multipart, 8MB cap)
-    BE->>BE: Multer validates (PDF MIME only)
-    BE->>W: Forward PDF binary
-    W->>W: pypdf extracts text
-    W->>W: Split into 500-char chunks (50-char overlap)
-    W->>HF: Embed each chunk (BAAI/bge-large-en-v1.5, 1024-dim)
-    W->>DB: INSERT rag_documents (vectors scoped by chat_id)
-    W-->>BE: {chunk_count}
-
-    Note over B,HF: Step 3: Ask question with retrieval
+    Note over B,HF: Step 2: Ask question with retrieval
     B->>BE: POST /rag/chat {chat_id, message}
     BE->>W: Forward question + chat_id + patient_id
-    W->>HF: Embed query (same model)
+    W->>HF: Embed query (BAAI/bge-large-en-v1.5, 1024-dim)
     W->>DB: Cosine similarity search (<=>) top-5 chunks<br/>WHERE chat_id = this chat only
     W->>DB: Load last 10 messages from THIS chat
     W->>DB: Load patient's current vitals
@@ -457,21 +447,15 @@ sequenceDiagram
 
 **Step-by-step breakdown:**
 
-1. **User creates a new chat session** (`POST /rag/new-chat`). Each chat is completely isolated from all other chats - documents uploaded to one chat are invisible to others
-2. **User uploads a PDF**: the backend's multer middleware validates the upload (8MB size cap, PDF MIME type only), then forwards the file to the worker
-3. **Worker processes the PDF**:
-   - `pypdf` extracts the raw text content
-   - Text is split into 500-character chunks with 50-character overlap (ensures no context is lost at boundaries)
-   - Each chunk is embedded using HuggingFace's BAAI/bge-large-en-v1.5 model (produces 1024-dimensional vectors)
-   - Vectors are stored in the `rag_documents` table, scoped to the specific `chat_id`
-4. **User asks a question**: the query is sent to the worker along with the `chat_id` and `patient_id`
-5. **Retrieval step**:
-   - The question is embedded using the same model
-   - A cosine similarity search (`<=>` operator in pgvector) finds the top-5 most relevant chunks FROM THIS CHAT ONLY
+1. **User creates a new chat session** (`POST /rag/new-chat`). Each chat is completely isolated from all other chats
+2. **User asks a question**: the query is sent to the worker along with the `chat_id` and `patient_id`
+3. **Retrieval step**:
+   - The question is embedded using HuggingFace's BAAI/bge-large-en-v1.5 model (produces 1024-dimensional vectors)
+   - A cosine similarity search (`<=>` operator in pgvector) finds the top-5 most relevant chunks from existing knowledge
    - The last 10 messages from this specific chat are loaded for conversation memory
-   - The patient's current vitals are always included in the system prompt (regardless of whether a PDF was uploaded)
-6. **Generation step**: the system prompt + relevant chunks + conversation history + vitals context are sent to Llama-3.1-8B-Instruct via the HuggingFace router
-7. **Response is saved** as a message pair (user question + assistant answer) and returned to the browser
+   - The patient's current vitals are always included in the system prompt
+4. **Generation step**: the system prompt + relevant chunks + conversation history + vitals context are sent to Llama-3.1-8B-Instruct via the HuggingFace router
+5. **Response is saved** as a message pair (user question + assistant answer) and returned to the browser
 
 ---
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import RoleGuard from "../../components/RoleGuard";
 import Topbar from "../../components/Topbar";
 import { API_BASE, SessionUser, apiGet, apiPost, session, wsUrl } from "../../lib/api";
@@ -497,7 +497,7 @@ function CustomerSupportPanel({ patientId, token }: { patientId: string; token: 
 }
 
 // ============================================================================
-// RAG chatbot panel (sessions + PDF upload + isolated chat)
+// RAG chatbot panel (sessions + isolated chat)
 // ============================================================================
 
 function RagChatbot({ patientId, token }: { patientId: string; token: string }) {
@@ -507,9 +507,7 @@ function RagChatbot({ patientId, token }: { patientId: string; token: string }) 
   const [messages, setMessages] = useState<RagMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const refreshChats = async () => {
@@ -564,37 +562,6 @@ function RagChatbot({ patientId, token }: { patientId: string; token: string }) 
     } finally { setBusy(false); }
   };
 
-  const onUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeChat) return;
-    if (file.type !== "application/pdf") {
-      setStatusMsg("Only PDF files are accepted.");
-      return;
-    }
-    setUploading(true); setStatusMsg(null);
-    try {
-      const fd = new FormData();
-      fd.append("chat_id", activeChat.id);
-      fd.append("file", file);
-      const res = await fetch(
-        `${API_BASE}/patients/${patientId}/rag/upload-pdf`,
-        { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: fd },
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setStatusMsg(
-        `Uploaded "${file.name}" — ${data.chunks ?? 0} chunks indexed${
-          data.skipped ? ` (${data.skipped} skipped)` : ""
-        }.`,
-      );
-    } catch (err) {
-      setStatusMsg((err as Error).message);
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  };
-
   return (
     <>
       <button className="chatbot-fab" onClick={() => setOpen((p) => !p)} title="Health Assistant">
@@ -634,7 +601,7 @@ function RagChatbot({ patientId, token }: { patientId: string; token: string }) 
 
             <section style={{ flex: 1, display: "flex", flexDirection: "column" }}>
               <div className="chatbot-messages" style={{ flex: 1 }}>
-                {!activeChat && <p style={{ fontSize: 12, color: "#888" }}>Select or create a chat to begin. Each chat is fully isolated — uploaded PDFs only affect the chat they were uploaded to.</p>}
+                {!activeChat && <p style={{ fontSize: 12, color: "#888" }}>Select or create a chat to begin. Each chat session is fully isolated.</p>}
                 {messages.map((m, i) => (
                   <div key={i} className={`chat-bubble ${m.role}`}>
                     <strong>{m.role === "user" ? "You" : "AI"}:</strong> {m.content}
@@ -648,32 +615,10 @@ function RagChatbot({ patientId, token }: { patientId: string; token: string }) 
               )}
 
               <div className="chatbot-input" style={{ flexDirection: "column", gap: 6 }}>
-                {/* PDF upload */}
-                <label
-                  className="button secondary"
-                  style={{
-                    width: "100%",
-                    cursor: activeChat && !uploading ? "pointer" : "not-allowed",
-                    opacity: !activeChat || uploading ? 0.5 : 1,
-                    fontSize: 12,
-                    padding: "6px 10px",
-                  }}
-                >
-                  {uploading ? "Uploading..." : "📎 Upload PDF (this chat only)"}
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="application/pdf"
-                    style={{ display: "none" }}
-                    disabled={!activeChat || uploading}
-                    onChange={onUpload}
-                  />
-                </label>
-
                 <div style={{ display: "flex", gap: 6, width: "100%" }}>
                   <input
                     className="input"
-                    placeholder={activeChat ? "Ask about your health or the uploaded PDF..." : "Create a chat first"}
+                    placeholder={activeChat ? "Ask about your health..." : "Create a chat first"}
                     value={draft}
                     disabled={!activeChat || busy}
                     onChange={(e) => setDraft(e.target.value)}
