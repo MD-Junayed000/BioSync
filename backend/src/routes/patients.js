@@ -154,11 +154,24 @@ router.get(
   async (req, res) => {
     const patientId = req.params.id;
     const limit = limitParam(req, 100);
+    // Optional ?hours=N filter (1–168). When present, restricts to that time window.
+    const rawHours = parseFloat(req.query.hours || "");
+    const hours = Number.isFinite(rawHours)
+      ? Math.min(Math.max(rawHours, 1), 168)
+      : null;
     const result = await withUser(req.user, async (client) =>
-      client.query(
-        "SELECT * FROM vitals_derived WHERE patient_id = $1 ORDER BY ts DESC LIMIT $2",
-        [patientId, limit],
-      ),
+      hours !== null
+        ? client.query(
+            `SELECT * FROM vitals_derived
+              WHERE patient_id = $1
+                AND ts > NOW() - ($2 * INTERVAL '1 hour')
+              ORDER BY ts DESC LIMIT $3`,
+            [patientId, hours, limit],
+          )
+        : client.query(
+            "SELECT * FROM vitals_derived WHERE patient_id = $1 ORDER BY ts DESC LIMIT $2",
+            [patientId, limit],
+          ),
     );
     return res.json({ items: result.rows });
   },

@@ -67,43 +67,42 @@ router.post("/", async (req, res) => {
     });
   }
 
-  // Cache latest vitals in Redis for fast reads
+  // Cache latest vitals (30s TTL). Must NOT call invalidatePatient after this
+  // because invalidatePatient deletes the vitals:latest key we just wrote.
   if (derived) {
     cache.cacheLatestVitals(device.patient_id, { ts: timestamp, ...derived });
-    cache.invalidatePatient(device.patient_id);
   }
 
+  // Fire-and-forget AI analysis — never await, never block the ingest response.
   if (config.aiWorkerUrl) {
-    try {
-      const response = await fetchWithTimeout(
-        `${config.aiWorkerUrl}/analyze`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ patient_id: device.patient_id }),
-        },
-        10000,
-      );
-
-      if (response.ok && req.app.locals.broadcastPatient) {
-        const payload = await response.json();
-        if (Array.isArray(payload.alerts)) {
-          payload.alerts.forEach((alert) => {
-            req.app.locals.broadcastPatient(device.patient_id, {
-              type: "alert",
-              patientId: device.patient_id,
-              data: {
-                ts: new Date().toISOString(),
-                severity: alert.severity,
-                message: alert.message,
-              },
+    fetchWithTimeout(
+      `${config.aiWorkerUrl}/analyze`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patient_id: device.patient_id }),
+      },
+      10000,
+    )
+      .then(async (response) => {
+        if (response.ok && req.app.locals.broadcastPatient) {
+          const payload = await response.json();
+          if (Array.isArray(payload.alerts)) {
+            payload.alerts.forEach((alert) => {
+              req.app.locals.broadcastPatient(device.patient_id, {
+                type: "alert",
+                patientId: device.patient_id,
+                data: {
+                  ts: new Date().toISOString(),
+                  severity: alert.severity,
+                  message: alert.message,
+                },
+              });
             });
-          });
+          }
         }
-      }
-    } catch (err) {
-      // Ignore worker errors for ingestion stability.
-    }
+      })
+      .catch(() => {}); // Ignore worker errors for ingestion stability
   }
 
   return res.json({ ok: true });
