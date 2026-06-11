@@ -114,7 +114,7 @@ function AdminDashboard({ user, token, signOut }: { user: SessionUser; token: st
       const r = await apiPost("/admin/ai-test", {}, token);
       setAiTest(r);
     } catch (err) {
-      setAiTest({ ok: false, error: (err as Error).message });
+      setAiTest({ ok: false, stage: "request", error: (err as Error).message });
     }
   };
 

@@ -324,7 +324,18 @@ router.post("/ai-test", async (_req, res) => {
     const data = await response.json().catch(() => ({}));
     return res.status(response.ok ? 200 : 502).json(data);
   } catch (err) {
-    return res.status(504).json({ error: "Worker timeout" });
+    // AbortError => our own fetchWithTimeout fired (worker took too long).
+    // Anything else => the worker process is unreachable (down / wrong URL).
+    const aborted = err.name === "AbortError";
+    return res.status(504).json({
+      ok: false,
+      stage: aborted ? "worker_timeout" : "worker_unreachable",
+      error: aborted
+        ? "The AI worker did not respond within 45s. The HF router is likely slow "
+          + "or unreachable from the worker — check worker logs and outbound access "
+          + "to router.huggingface.co."
+        : `Could not reach the AI worker at ${config.aiWorkerUrl}: ${err.message}`,
+    });
   }
 });
 
