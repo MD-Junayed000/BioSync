@@ -1,5 +1,6 @@
 import os
 import json
+import concurrent.futures
 import requests
 from openai import OpenAI
 
@@ -73,6 +74,14 @@ def hf_test_chat(config: dict | None = None) -> dict:
     Make a tiny round-trip to the HF chat endpoint to prove the token,
     model and network all work. Returns a structured result instead of
     raising — the admin UI shows it as a status panel.
+
+    The whole attempt is bounded by a hard wall-clock deadline so this
+    function always returns quickly (well under the backend proxy timeout),
+    even when DNS resolution or the TCP connect to router.huggingface.co
+    hangs. A plain ``requests`` ``timeout`` does NOT cover DNS lookup and is
+    applied per phase (connect, then read) rather than as a total budget —
+    which is exactly why a stalled HF router used to surface to the admin as
+    an opaque backend "Worker timeout" instead of an actionable message.
     """
     if config is None:
         config = get_ai_config()
@@ -80,7 +89,8 @@ def hf_test_chat(config: dict | None = None) -> dict:
         return {
             "ok": False,
             "stage": "config",
-            "error": "Provider is not 'huggingface' or hf_token is empty.",
+            "error": "Provider is not 'huggingface' or hf_token is empty. "
+            "Save your HF token in Admin → AI Config first.",
         }
 
     model = config.get("chat_model", "meta-llama/Llama-3.1-8B-Instruct")
@@ -92,20 +102,81 @@ def hf_test_chat(config: dict | None = None) -> dict:
         "max_tokens": 8,
         "temperature": 0.0,
     }
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+
+    # (connect, read): bound the TCP handshake and the wait for the reply
+    # separately. The overall deadline below is the real safety net.
+    request_timeout = (8, 25)
+    # Hard wall-clock budget for the entire attempt — covers DNS too. Must be
+    # comfortably smaller than the backend's /ai-test proxy timeout (45s) so
+    # this structured result wins the race and reaches the admin UI.
+    deadline_s = 30
+
+    def _do_request():
+        return requests.post(url, headers=headers, json=payload, timeout=request_timeout)
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
-        resp = requests.post(
-            url,
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            json=payload,
-            timeout=30,
-        )
-        if resp.status_code >= 400:
+        future = pool.submit(_do_request)
+        try:
+            resp = future.result(timeout=deadline_s)
+        except concurrent.futures.TimeoutError:
             return {
                 "ok": False,
-                "stage": "http",
-                "status": resp.status_code,
-                "error": resp.text[:300],
+                "stage": "timeout",
+                "error": (
+                    f"No response from router.huggingface.co within {deadline_s}s. "
+                    "The model may be cold-starting (wait ~30s and retry), or "
+                    "outbound network access to router.huggingface.co is blocked "
+                    "from the worker container."
+                ),
             }
+        except requests.exceptions.ConnectTimeout:
+            return {
+                "ok": False,
+                "stage": "network",
+                "error": "Timed out establishing a connection to router.huggingface.co. "
+                "Check the worker's outbound network/DNS.",
+            }
+        except requests.exceptions.ReadTimeout:
+            return {
+                "ok": False,
+                "stage": "timeout",
+                "error": "router.huggingface.co accepted the request but did not answer "
+                "in time. The model may be loading — retry in ~30s.",
+            }
+        except requests.exceptions.ConnectionError as e:
+            return {
+                "ok": False,
+                "stage": "network",
+                "error": f"Could not reach router.huggingface.co: {str(e)[:200]}",
+            }
+        except Exception as e:
+            return {"ok": False, "stage": "exception", "error": str(e)[:300]}
+    finally:
+        # Never block on a possibly-hung request thread; let it drain in the
+        # background (it will die on its own connect/read timeout).
+        pool.shutdown(wait=False)
+
+    if resp.status_code >= 400:
+        hint = ""
+        if resp.status_code in (401, 403):
+            hint = " — the HF token is missing, invalid, or lacks access to this model."
+        elif resp.status_code == 404:
+            hint = f" — model '{model}' was not found on the router. Check the chat model name."
+        elif resp.status_code == 503:
+            hint = " — the model is loading on HF infrastructure. Retry in ~30s."
+        return {
+            "ok": False,
+            "stage": "http",
+            "status": resp.status_code,
+            "error": (resp.text[:300] or "HTTP error") + hint,
+        }
+
+    try:
         data = resp.json()
         content = (
             data.get("choices", [{}])[0]
@@ -113,9 +184,14 @@ def hf_test_chat(config: dict | None = None) -> dict:
             .get("content", "")
             .strip()
         )
-        return {"ok": True, "model": model, "sample_reply": content[:100]}
     except Exception as e:
-        return {"ok": False, "stage": "exception", "error": str(e)}
+        return {
+            "ok": False,
+            "stage": "parse",
+            "error": f"Could not parse router response: {str(e)[:200]}",
+        }
+
+    return {"ok": True, "model": model, "sample_reply": content[:100]}
 
 
 def embed_text(text: str, config: dict = None):
